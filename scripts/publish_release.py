@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 import mimetypes
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,15 +16,23 @@ from urllib.request import Request, urlopen
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from core.version import VERSION  # noqa: E402
+from core.version import PROJECT_URL, VERSION  # noqa: E402
+from core.plugin_registry import REPOSITORY as PLUGIN_REPOSITORY  # noqa: E402
+
+APP_REPOSITORY = PROJECT_URL.removeprefix('https://github.com/')
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('directory',type=Path)
-    parser.add_argument('--repository',default='mofan6/Moect')
+    parser.add_argument('--repository',default=APP_REPOSITORY)
     parser.add_argument('--checksums',type=Path,help='Optionally publish a checksum file for the two client products.')
+    parser.add_argument('--plugins',type=Path,help='另行将已审核的插件 ZIP 上传到 Moect-Plugins 仓库')
     args=parser.parse_args()
+    if args.repository.casefold() == PLUGIN_REPOSITORY.casefold():
+        parser.error('插件仓库不能用于发布主程序。')
+    if args.plugins and args.repository.casefold() != APP_REPOSITORY.casefold():
+        parser.error('只能从官方主程序仓库同时发布插件。')
     owner,name=args.repository.split('/')
     paths=[args.directory/f'Moect-{VERSION}-Setup-x64.exe',
         args.directory/f'Moect-{VERSION}-Windows-x64.zip']
@@ -38,12 +45,8 @@ def main():
             checksum_digest,checksum_name=line.split('  ',1);supplied[checksum_name]=checksum_digest
         if supplied!=expected_checksums:raise SystemExit('Public checksums must match exactly the installer and portable ZIP.')
         paths.append(args.checksums)
-    env={**os.environ,'GIT_TERMINAL_PROMPT':'0'}
-    result=subprocess.run(['git','credential','fill'],input='protocol=https\nhost=github.com\n\n',
-        text=True,capture_output=True,env=env,check=True)
-    credential=dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
-    token=credential.get('password')
-    if not token:raise SystemExit('No configured GitHub credential.')
+    from core.publisher_github import _git_token, publish_plugin
+    token=_git_token()
     headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json',
         'X-GitHub-Api-Version':'2022-11-28','User-Agent':'Moect-release'}
     def api(method,path,data=None,binary=None,content_type=None):
@@ -56,6 +59,11 @@ def main():
     sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     remote=api('GET',f'/repos/{owner}/{name}/git/ref/heads/main')['object']['sha']
     if sha!=remote:raise SystemExit('Push the matching source commit first.')
+    if args.plugins:
+        from scripts.publish_plugins import checked_packages
+        from core.plugins import inspect_package
+        for path, spec in checked_packages(args.plugins):
+            print(publish_plugin(inspect_package(path), spec, path), flush=True)
     tag='v'+VERSION
     try:
         reference=api('GET',f'/repos/{owner}/{name}/git/ref/tags/{tag}')['object']

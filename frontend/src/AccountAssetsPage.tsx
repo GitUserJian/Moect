@@ -1,5 +1,5 @@
 import {ArchiveOptions,useArchivePreferences} from './ArchiveOptions'
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {memo,useEffect,useMemo,useRef,useState} from 'react'
 import {Download,RefreshCw,Sticker,Images,Check,BookOpen} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {SelectionCheckbox} from '@/components/ui/batch-selection-checkbox'
@@ -17,6 +17,18 @@ import {WeChatText} from './WeChatText'
 type Props={kind:'stickers'|'moments';library:any;busy:boolean;timelineHelpHidden:boolean;onHideTimelineHelp:()=>Promise<void>;onConnect:()=>void;onExportQueued:()=>void;onRefreshQueued:()=>void;onTutorialChange?:(open:boolean)=>void}
 const field='h-9 rounded-full bg-black/[0.04] dark:bg-white/[0.06] px-3 text-[13px] border-0 outline-none min-w-0'
 const momentAuthorHelp='列表包含本机朋友圈缓存中出现的账号，重名时请选择具体 UID'
+
+const MomentThumbnails=memo(function MomentThumbnails({post,assetsRevision}:{post:any;assetsRevision?:string}){
+  return !post.thumbnails?.length?null:(
+    <div className="grid max-w-[330px] grid-cols-3 gap-1">
+      {post.thumbnails.slice(0,9).map((src:string,index:number)=>(
+        <ImagePreview key={index} src={src} alt="朋友圈图片" label={`放大朋友圈图片 ${index+1}`}
+          className="rounded-sm" thumbnailClassName="aspect-square w-full object-cover" loading="lazy"
+          loadFullSize={post.thumbnail_refs?.[index] ? ()=>call('preview_media',{kind:'moment_image',assetsRevision,...post.thumbnail_refs[index]}) : undefined}/>
+      ))}
+    </div>
+  )
+})
 
 export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTimelineHelp,onConnect,onExportQueued,onRefreshQueued,onTutorialChange}:Props){
   const tutorial=useAssetTutorial(kind)
@@ -48,7 +60,9 @@ export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTi
     if(loading||submitting||page===data.page||page<1||page>data.pages)return
     setTarget({filters,page,revision:data.revision})
   }
+  const waitForTutorial=!loaded&&(!tutorial.checked||tutorial.open)
   useEffect(()=>{
+    if(waitForTutorial)return
     let stopped=false
     setError('');setLoading(true)
     if(!sticker&&start&&end&&start>end){setError('结束日期不能早于开始日期');setLoading(false);return}
@@ -90,12 +104,12 @@ export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTi
       }).catch(e=>{if(!stopped)setError(e.message)}).finally(()=>{if(!stopped)setLoading(false)})
     },sticker||turn?0:250)
     return()=>{stopped=true;clearTimeout(timer)}
-  },[filters,turn,sticker?null:library?.data_revision])
+  },[waitForTutorial,filters,turn,sticker?null:library?.data_revision])
   // As in Favorites, store only exceptions when all filtered records are selected.
   const chosen=all?Math.max(0,(data?.count||0)-selected.size):selected.size
   const isChosen=(id:string)=>all!==selected.has(id)
   const count=useMemo(()=>(data?.groups||[]).filter((g:any)=>selected.has(g.id)).reduce((n:number,g:any)=>n+g.count,0),[data,selected])
-  const refresh=async()=>{setSubmitting(true);try{await call('refresh_assets',{assetsRevision});toast.info('正在刷新表情包和朋友圈快照');onRefreshQueued()}catch(e){toast.error('刷新未完成',{description:(e as Error).message})}finally{setSubmitting(false)}}
+  const refresh=async()=>{setSubmitting(true);try{await call('refresh_assets',sticker?{assetsRevision}:filters);toast.info('正在刷新表情包和朋友圈快照');onRefreshQueued()}catch(e){toast.error('刷新未完成',{description:(e as Error).message})}finally{setSubmitting(false)}}
   const cacheStickers=async()=>{setSubmitting(true);try{await call('refresh_assets',{kind:'stickers',assetsRevision,groups:[...selected]});toast.info('正在缓存所选表情资源');onRefreshQueued()}catch(e){toast.error('缓存未完成',{description:(e as Error).message})}finally{setSubmitting(false)}}
   const exportSelected=async()=>{
     if(!sticker&&start&&end&&start>end){toast.warning('结束日期不能早于开始日期');return}
@@ -148,7 +162,7 @@ export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTi
             导出当前账号平时可读取、已缓存在本机的朋友圈动态；包含浏览账号主页时产生的缓存，不等于云端全部历史。
           </DismissibleHelp>}
       </div>}
-      {loading&&!data?<div className="flex items-center gap-3 py-12 text-sm text-muted-foreground"><Loader size={18}/>正在读取本机资源列表…</div>:error?<div role="alert" className="flex items-center gap-3 rounded-xl border border-destructive/20 p-5 text-sm text-muted-foreground">
+      {(loading||waitForTutorial)&&!data?<div className="flex items-center gap-3 py-12 text-sm text-muted-foreground"><Loader size={18}/>正在读取本机资源列表…</div>:error?<div role="alert" className="flex items-center gap-3 rounded-xl border border-destructive/20 p-5 text-sm text-muted-foreground">
         {error}{turn&&<Button size="sm" variant="outline" onClick={()=>setTarget(undefined)}>重新加载列表</Button>}
       </div>:<>
         {!data?.available?<div className="rounded-xl border border-border/70 p-5 space-y-2"><p className="text-sm font-medium">尚无可读取的{sticker?'表情包':'朋友圈'}缓存</p><p className="text-[13px] text-muted-foreground">{sticker?'请在微信打开表情面板及相应专辑，然后刷新资源快照。':'请在微信浏览相应的朋友圈时间线或账号主页，再刷新资源快照。'}</p></div>:sticker?<>
@@ -173,7 +187,7 @@ export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTi
             </div>
           </div>
           {data.posts?.length>0&&<>
-            <div className="moments-selection sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-background/90 px-4 py-1.5 backdrop-blur-xl text-[13px]">
+            <div className="moments-selection sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-background/90 dark:bg-popover/90 px-4 py-1.5 backdrop-blur-xl text-[13px]">
               <SelectionCheckbox label="全选" title="选择当前筛选范围内的全部朋友圈，包含其他页" showLabel
                 checked={chosen>0&&chosen<data.count?'mixed':chosen===data.count} disabled={loading||submitting}
                 onCheckedChange={checked=>{setAll(checked);setSelected(new Set())}}/>
@@ -196,15 +210,7 @@ export function AccountAssetsPage({kind,library,busy,timelineHelpHidden,onHideTi
                       {post.create_time?new Date(post.create_time*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'时间待解析'}
                     </p>
                   </div>
-                  {post.thumbnails?.length>0&&(
-                    <div className="grid max-w-[330px] grid-cols-3 gap-1">
-                      {post.thumbnails.slice(0,9).map((src:string,index:number)=>(
-                        <ImagePreview key={index} src={src} alt="朋友圈图片" label={`放大朋友圈图片 ${index+1}`}
-                          className="rounded-sm" thumbnailClassName="aspect-square w-full object-cover" loading="lazy"
-                          loadFullSize={post.thumbnail_refs?.[index] ? ()=>call('preview_media',{kind:'moment_image',assetsRevision,...post.thumbnail_refs[index]}) : undefined}/>
-                      ))}
-                    </div>
-                  )}
+                  <MomentThumbnails post={post} assetsRevision={assetsRevision}/>
                   {!data.pendingThumbnails&&post.image_count>(post.thumbnails?.length||0)&&(
                     <p className="text-xs text-muted-foreground">
                       {data.thumbnailError?'缩略图加载失败，请刷新后重试。':post.media_status?.includes('encrypted')

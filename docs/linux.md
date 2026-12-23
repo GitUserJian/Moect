@@ -1,13 +1,13 @@
-# Moect 2.0.1 · Linux 使用指南
+# Moect 2.1.0 · Linux 使用指南
 
 适用于 64 位 Intel / AMD 图形桌面。推荐 Ubuntu 24.04、26.04 或 Debian 12 及以上版本。
 
 ## 下载安装
 
-从 [2.0.1 发布页](https://github.com/mofan6/Moect/releases/tag/v2.0.1) 选择一个文件即可。
+从 [2.1.0 发布页](https://github.com/mofan6/Moect/releases/tag/v2.1.0) 选择一个文件即可。
 
-- Debian 和 Ubuntu 用户可安装 `Moect-2.0.1-Linux-amd64.deb`，再从应用菜单打开 Moect。
-- 便携版请完整解压 `Moect-2.0.1-Linux-x86_64.tar.gz`，在解压目录用普通用户运行 `./Moect`。若系统缺少图形库或音频依赖，建议优先使用安装版。
+- Debian 和 Ubuntu 用户可安装 `Moect-2.1.0-Linux-amd64.deb`，再从应用菜单打开 Moect。
+- 便携版请完整解压 `Moect-2.1.0-Linux-x86_64.tar.gz`，在解压目录用普通用户运行 `./Moect`。若系统缺少图形库或音频依赖，建议优先使用安装版。
 
 ## 打开备份
 
@@ -23,4 +23,4 @@ Linux 版不直接连接微信，不支持加密的原始数据库或手机迁�
 - 点左下角「检查更新」，发现新版后可前往 GitHub 发布页下载。软件不会自动安装。
 - MCP 可重读本地备份、搜索和统计消息。按需建立的索引和查询缓存可在设置中清理。使用 `MoectMCP` 启动。具体配置见设置里的「MCP接口教程」。
 
-[Linux 2.0.1 源码与运行说明](https://github.com/mofan6/Moect/tree/f8945c89fdfcac496b9de6e47bee07ef404293d2)
+[Linux 2.1.0 源码与运行说明](https://github.com/mofan6/Moect/tree/75ac091695f36d9c49be8c8963edaa6e5da5f55c)

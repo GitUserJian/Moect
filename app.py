@@ -3,6 +3,17 @@ import argparse
 import json
 import os
 import sys
+
+if __name__ == '__main__' and getattr(sys, 'frozen', False):
+    from multiprocessing import freeze_support
+    freeze_support()
+
+# Use the shipping WebView2 entry point before importing Qt. Keep its parallel
+# startup and command-line handling identical for both Windows launch commands.
+if __name__ == '__main__' and sys.platform == 'win32' and '--qt' not in sys.argv:
+    import runpy
+    runpy.run_module('edge_app', run_name='__main__', alter_sys=True)
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -81,6 +92,14 @@ class Bridge(QObject):
                 elif action=='window_close':self.window.close()
                 elif action!='window_state':raise ValueError('不支持的窗口操作')
                 self.send(request_id,{'maximized':self.window.isMaximized()});return
+            if action == 'plugin_import':
+                if payload.get('kind') == 'folder':
+                    source = QFileDialog.getExistingDirectory(self.window, '选择解压后的插件文件夹')
+                else:
+                    source, _ = QFileDialog.getOpenFileName(self.window, '导入插件压缩包', '', 'Moect 插件 (*.zip)')
+                if not source:
+                    self.send(request_id, {'cancelled': True})
+                    return
             if action == 'choose_photo':
                 photo, _ = QFileDialog.getOpenFileName(self.window, '为这条消息选择图片', '', '图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)')
                 if not photo:
@@ -117,7 +136,8 @@ class Bridge(QObject):
                 result=self.service.online.prepare_apply();self.send(request_id,result);self.window.close();return
             def work(rid=request_id, a=action, p=payload):
                 try:
-                    if a=='import_path': result=self.service.import_archive(p['path'], interactive=True)
+                    if a=='plugin_import': result=self.service.plugins.import_path(source)
+                    elif a=='import_path': result=self.service.import_archive(p['path'], interactive=True)
                     elif a=='choose_photos': result=self.service.match_photos(folder,p['scope'])
                     elif a=='choose_photo': result=self.service.set_photo(p,photo)
                     elif a=='storage_path': result=self.service.add_storage(p['path'])
@@ -188,6 +208,7 @@ class Window(QMainWindow):
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument('--qt', action='store_true', help='使用旧版 Qt 窗口进行兼容性测试')
     parser.add_argument('--demo',action='store_true')
     parser.add_argument('--data-dir')
     parser.add_argument('--smoke',help='Synthetic UI test output directory')

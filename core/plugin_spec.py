@@ -2,21 +2,17 @@
 import json
 import re
 
+from .plugin_registry import CATALOG, validate_version
+
 MAX_THEME = 4096
 MAX_LICENSE = 65536
-RESERVED = {'sensevoice', 'violet', 'blue', 'cyan', 'green', 'orange', 'rose', 'red', 'slate'}
+RESERVED = {'annual-report', 'violet', 'blue', 'cyan', 'green', 'orange', 'rose', 'red', 'slate'}
 
 
 def validate_id(key):
     if (not isinstance(key, str) or not re.fullmatch('[a-z][a-z0-9-]{2,39}', key)
-            or key in RESERVED or re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[0-9]', key)):
+            or key in CATALOG or key in RESERVED or re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[0-9]', key)):
         raise ValueError('插件 ID 应为 3–40 位小写字母、数字或连字符，须以字母开头，并避开保留名称。')
-
-
-def validate_version(number):
-    part = r'(?:0|[1-9][0-9]{0,4})'
-    if not isinstance(number, str) or not re.fullmatch(rf'{part}\.{part}\.{part}', number):
-        raise ValueError('版本号应为三段数字，如 1.0.0，每段最多 5 位且不带前导零。')
 
 
 def validate_compatibility(rule):

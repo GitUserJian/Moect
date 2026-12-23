@@ -1,5 +1,4 @@
 """One short-lived local notification. Only the desktop user can start a refresh."""
-import asyncio
 import hashlib
 import json
 import time
@@ -60,6 +59,7 @@ def _connection(settings):
 
 async def wait_for_publication(config, library, timeout, snapshot):
     """Watch for a new desktop publication, not just an unrelated settings change."""
+    import asyncio
     deadline = time.monotonic() + timeout
     with request(config.parent, library, timeout):
         stamp = None

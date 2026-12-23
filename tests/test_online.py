@@ -208,13 +208,17 @@ class OnlineTests(unittest.TestCase):
         return app
 
     def test_apply_waits_for_jobs_and_uses_external_helper_before_rejecting_new_jobs(self):
-        app=self.ready_installer();self.service.config['tasks']=[{'status':'running','kind':'export'}]
+        app=self.ready_installer()
+        with patch.object(self.service.plugins, 'operation', ('sensevoice', None)):
+            with self.assertRaisesRegex(ValueError, '插件'):self.online.prepare_apply()
+        self.service.config['tasks']=[{'status':'running','kind':'export'}]
         with self.assertRaisesRegex(ValueError,'任务结束'):self.online.prepare_apply()
         self.service.config['tasks']=[]
         with patch.object(self.online,'install_mode',return_value='installer'),patch('core.online.sys.executable',str(app/'Moect.exe')),patch('core.online.subprocess.Popen') as process:
             self.assertEqual(self.online.prepare_apply(),{'ready':True})
             helper=Path(process.call_args.args[0][0]);self.assertFalse(helper.is_relative_to(app));self.assertTrue(helper.is_file())
         with self.assertRaisesRegex(ValueError,'更新'):self.service._new_job('export','Synthetic blocked export')
+        with self.assertRaisesRegex(ValueError,'更新'):self.service.call('plugin_install', {'id':'sensevoice'})
 
     def test_apply_waits_for_background_cache_scan_before_and_after_fetch(self):
         app = self.ready_installer()

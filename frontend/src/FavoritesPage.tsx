@@ -12,8 +12,9 @@ import {AssetTutorial,useAssetTutorial} from './AssetTutorial'
 import {DismissibleHelp} from './DismissibleHelp'
 import {WeChatText} from './WeChatText'
 import {call} from './native'
+import {VoiceExportOptions,voiceExportOptions,type VoiceMode} from '@/components/ui/voice-export-options'
 
-type Props={library:any;busy:boolean;helpHidden:boolean;onHideHelp:()=>Promise<void>;onConnect:()=>void;onExportQueued:()=>void;onRefreshQueued:()=>void;onOverlayChange:(open:boolean)=>void}
+type Props={library:any;busy:boolean;canTranscribe:boolean;helpHidden:boolean;onHideHelp:()=>Promise<void>;onConnect:()=>void;onExportQueued:()=>void;onRefreshQueued:()=>void;onOverlayChange:(open:boolean)=>void}
 const field='h-9 rounded-full bg-muted/60 px-3 text-[13px] border border-border outline-none min-w-0'
 
 function FavoriteBlocks({blocks}:{blocks:any[]}){
@@ -27,12 +28,13 @@ function FavoriteBlocks({blocks}:{blocks:any[]}){
   </div>)}</div>
 }
 
-export function FavoritesPage({library,busy,helpHidden,onHideHelp,onConnect,onExportQueued,onRefreshQueued,onOverlayChange}:Props){
+export function FavoritesPage({library,busy,canTranscribe,helpHidden,onHideHelp,onConnect,onExportQueued,onRefreshQueued,onOverlayChange}:Props){
   const tutorial=useAssetTutorial('favorites')
   const packaging=useArchivePreferences(true)
   const [data,setData]=useState<any>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
   const [query,setQuery]=useState(''),[favoriteType,setType]=useState('all'),[start,setStart]=useState(''),[end,setEnd]=useState(''),[offset,setOffset]=useState(0)
   const [all,setAll]=useState(true),[chosen,setChosen]=useState(new Set<string>())
+  const [voiceMode,setVoiceMode]=useState<VoiceMode>('off')
   const [articles,setArticles]=useState(true),[submitting,setSubmitting]=useState(false)
   const [more,setMore]=useState(false),[saving,setSaving]=useState(false),[preview,setPreview]=useState<any>(null)
   const [previewId,setPreviewId]=useState(''),[previewError,setPreviewError]=useState('')
@@ -49,7 +51,9 @@ export function FavoritesPage({library,busy,helpHidden,onHideHelp,onConnect,onEx
   },[previewId,assetsRevision,library?.data_revision])
   const connected=library&&!library.demo
   useEffect(()=>{setAll(true);setChosen(new Set());setOffset(0)},[query,favoriteType,start,end,assetsRevision])
+  const waitForTutorial=!data&&(!tutorial.checked||tutorial.open)
   useEffect(()=>{
+    if(waitForTutorial)return
     let stopped=false;setLoading(true);setError('');setPreviewId('')
     if(start&&end&&start>end){setError('结束日期不能早于开始日期');setData(null);setLoading(false);return}
     const timer=setTimeout(()=>{
@@ -58,7 +62,7 @@ export function FavoritesPage({library,busy,helpHidden,onHideHelp,onConnect,onEx
       }).catch(e=>{if(!stopped){setError(e.message);setData(null)}}).finally(()=>{if(!stopped)setLoading(false)})
     },200)
     return()=>{stopped=true;clearTimeout(timer)}
-  },[query,favoriteType,start,end,offset,assetsRevision])
+  },[waitForTutorial,query,favoriteType,start,end,offset,assetsRevision])
   const toggle=(id:string)=>setChosen(previous=>{const next=new Set(previous);next.has(id)?next.delete(id):next.add(id);return next})
   const selected=all?Math.max(0,(data?.count||0)-chosen.size):chosen.size
   const refresh=async()=>{
@@ -71,7 +75,8 @@ export function FavoritesPage({library,busy,helpHidden,onHideHelp,onConnect,onEx
     try{
       await packaging.flush()
       await call('export_account',{kind:'favorites',query,favoriteType,start,end,assetsRevision,selectedCount:selected,ids:all?null:[...chosen],exclude_ids:all?[...chosen]:[],
-        articles,archiveZip:packaging.zip,archiveEncrypt:packaging.encrypt,archivePassword:packaging.password||undefined})
+        ...(canTranscribe && voiceExportOptions(voiceMode)),
+        articles,archiveZip:packaging.zip,archiveEncrypt:packaging.encrypt,...(packaging.password?{archivePassword:packaging.password}:{})})
       onExportQueued()
     }catch(e){toast.error('无法创建导出任务',{description:(e as Error).message})}finally{setSubmitting(false)}
   }
@@ -108,6 +113,9 @@ export function FavoritesPage({library,busy,helpHidden,onHideHelp,onConnect,onEx
               <SelectionCheckbox label="保存公众号文章正文和图片（需要联网）" showLabel checked={articles} onCheckedChange={setArticles}/>
             </div>
           </div>
+          {canTranscribe&&<div className="space-y-2 border-t border-border pt-4">
+            <VoiceExportOptions value={voiceMode} onChange={setVoiceMode} disabled={submitting||busy}/>
+          </div>}
         </section>
         {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-4 text-[13px]">

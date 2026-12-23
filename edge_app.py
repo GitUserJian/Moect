@@ -4,14 +4,51 @@ import ctypes
 import json
 import os
 import sys
+
+if __name__ == '__main__' and getattr(sys, 'frozen', False):
+    from multiprocessing import freeze_support
+    freeze_support()
+
 from pathlib import Path
 import webview
-from core.service import Service, check_request_size
 from core.version import SOURCE_URLS
 from core.edge_chrome import NativeFrame
 from core.paths import app_data_root
 from core.window_state import DEFAULT_SIZE,MIN_SIZE,WindowPlacement
 from core.windows_shell import reveal_file
+
+
+def _runtime_error(error):
+    if not str(error).startswith('Failed to resolve Python.Runtime.Loader.Initialize from '):
+        raise
+    ctypes.windll.user32.MessageBoxW(None,
+        '无法加载 Moect 的界面组件 Python.Runtime.dll。\n\n'
+        '如果使用便携版，请右键官方下载的 ZIP，打开「属性」。如果有「解除锁定」，勾选并应用后，'
+        '再完整解压到一个新文件夹。也可以试试安装版。\n\n'
+        '如果仍无法启动，请检查 _internal\\pythonnet\\runtime\\Python.Runtime.dll 是否存在，'
+        '并在反馈时附上 Windows 版本和安装版或便携版。',
+        'Moect 启动失败', 0x10)
+    return 1
+
+
+def _backend():
+    from core.service import Service, check_request_size
+    return Service, check_request_size
+
+
+# Load the Python backend in parallel with Windows' .NET runtime. Keep all
+# window creation, configuration ownership and service initialization on the main thread.
+if __name__ == '__main__' and '--self-check' not in sys.argv:
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        backend = pool.submit(_backend)
+        try:
+            import clr  # pywebview's WinForms backend imports this on the main thread
+        except RuntimeError as error:
+            sys.exit(_runtime_error(error))
+        Service, check_request_size = backend.result()
+else:
+    Service, check_request_size = _backend()
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 UI=BASE/'ui-qce'
@@ -60,6 +97,13 @@ class Api:
                 if not files:
                     return {'result': {'cancelled': True}}
                 return {'result': svc.set_photo(payload, files[0])}
+            if action == 'plugin_import':
+                if payload.get('kind') == 'folder':
+                    paths = window.create_file_dialog(webview.FileDialog.FOLDER)
+                else:
+                    paths = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                                      file_types=('Moect 插件 (*.zip)',))
+                return {'result': svc.plugins.import_path(paths[0]) if paths else {'cancelled': True}}
             if action in ('choose_archive','choose_output','choose_storage','choose_cache','choose_diagnostics','choose_incremental','choose_photos'):
                 folders=window.create_file_dialog(webview.FileDialog.FOLDER)
                 if not folders:return {'result':{'cancelled':True}}
@@ -145,9 +189,12 @@ class Api:
                     # The UI-thread bridge above remains the fallback for old
                     # WebView2 SDKs; modern runtimes use native CSS hit testing.
                     script='window.__wceNativeRegions=false;'
-                core.AddScriptToExecuteOnDocumentCreatedAsync(script)
-                core.ExecuteScriptAsync(script)
-                if core.Source and core.Source.startswith('file:'):core.Reload()
+                # pywebview can already be navigating. Set the flag on that document
+                # as well as future ones without reloading the entire application.
+                def set_regions(*_):
+                    core.ExecuteScriptAsync(script)
+                core.NavigationCompleted+=set_regions
+                if core.Source and core.Source.startswith('file:'):set_regions()
             self._browser_ready_handler=browser_ready
             form.webview.CoreWebView2InitializationCompleted+=browser_ready
             if form.webview.CoreWebView2 is not None:browser_ready()
@@ -199,16 +246,7 @@ def run_window(args, service):
         webview.start(launch,gui='edgechromium',private_mode=True,http_server=False,
                       storage_path=str(service.root/'webview2'))
     except RuntimeError as error:
-        if not str(error).startswith('Failed to resolve Python.Runtime.Loader.Initialize from '):
-            raise
-        ctypes.windll.user32.MessageBoxW(None,
-            '无法加载 Moect 的界面组件 Python.Runtime.dll。\n\n'
-            '如果使用便携版，请右键官方下载的 ZIP，打开「属性」。如果有「解除锁定」，勾选并应用后，'
-            '再完整解压到一个新文件夹。也可以试试安装版。\n\n'
-            '如果仍无法启动，请检查 _internal\\pythonnet\\runtime\\Python.Runtime.dll 是否存在，'
-            '并在反馈时附上 Windows 版本和安装版或便携版。',
-            'Moect 启动失败', 0x10)
-        return 1
+        return _runtime_error(error)
     return 0
 
 

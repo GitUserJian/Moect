@@ -17,23 +17,22 @@ QQ ②群　**1141395094**
 
 八种可记忆的主题色、深浅色外观与鸿蒙字体，以及熟悉的会话与任务布局。一次选择一个会话，或把多个会话一起保存下来。
 
-**[下载 Windows / Mac / Linux 版](https://github.com/mofan6/Moect/releases/latest)** · **[Windows 指南](docs/usage.md)** · **[Mac 指南](docs/macos.md)** · **[Linux 指南](docs/linux.md)** · **[更新记录](CHANGELOG.md)** · **[反馈问题](https://github.com/mofan6/Moect/issues)**
+**[下载 Windows / Mac / Linux 版](https://github.com/mofan6/Moect/releases/latest)** · **[可选插件](docs/plugins.md)** · **[Windows 指南](docs/usage.md)** · **[Mac 指南](docs/macos.md)** · **[Linux 指南](docs/linux.md)** · **[更新记录](CHANGELOG.md)** · **[反馈问题](https://github.com/mofan6/Moect/issues)**
 
 [![最新版本](https://img.shields.io/github/v/release/mofan6/Moect?color=8771cf&labelColor=282333&style=flat-square)](https://github.com/mofan6/Moect/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/mofan6/Moect/total?color=8771cf&labelColor=282333&style=flat-square)](https://github.com/mofan6/Moect/releases)
 [![系统](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-8771cf?labelColor=282333&style=flat-square)](docs/usage.md)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-8771cf?labelColor=282333&style=flat-square)](LICENSE)
 
-## 2.0.1 更新
+## 2.1.0 更新
 
-- **JSON 和 JSONL 也能增量更新了。** 和 HTML 一样，可以追加新消息、补上更早的记录，单个会话和批量导出都支持。
-- 上次导出时没下载好的图片、视频等附件，后来在本地有了，点「增量」就能补。即使没有新消息，也不用重新导出整个会话。
-- 修复了部分备份因为存在空消息库而打不开的问题。Windows 新建快照时，如果个别消息库损坏，可以先打开可用部分。导出的文件会标明「部分记录」，不能用来做增量更新。
-- 改进了图片预览和导出后的图片链接。Windows 移除了单独的「恢复图片读取」。遇到缺图，可以在任务页点「匹配本地原图」，也可以在会话预览里单独选图。
-- MCP 支持跨会话搜索、统计消息和关键词、查看和刷新快照。搜索索引也能在设置里随缓存一起清理。
-- 修复了 Linux 版在原图刚保存时，预览有时仍显示压缩图的问题。
+- 新增「插件」页，支持在线安装、本地导入、更新和卸载插件。
+- 会话和收藏都能导出语音转写了。安装并启用「语音转文字」后，可选「语音和文字」或「仅文字」。转写在本机完成，无需独立显卡，语音多时导出会慢一些。
+- 新增「个人与双人年报」。在「插件」里打开开关，就能按年份回看聊天记录，导出离线 HTML 或保存 PNG 海报。年报已内置，默认关闭。
+- 朋友圈教程补充了慢速浏览缓存高清图的方法。刷新资源快照后，点任务记录旁的问号，展开「按月查看图片」，就能看到每个月有多少高清图、缩略图和缺失图片。
+- 优化了启动速度、新手教程和部分选择按钮的动画。
 
-[查看完整更新说明](docs/release-2.0.1.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
+[查看完整更新说明](docs/release-2.1.0.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
 
 ## 特性
 
@@ -56,7 +55,7 @@ QQ ②群　**1141395094**
 | 接入 Agent | 通过本地 MCP 刷新快照、检索和统计聊天记录，[接入指南](docs/mcp.md) |
 | 保存压缩归档 | 可选 ZIP 与 AES-256 加密，选择和密码可记忆 |
 | 管理缓存 | 自选缓存位置、查看占用，设置缓存上限并自动清理过期快照 |
-| 管理导出任务 | 分类查看会话、朋友圈、表情包和收藏任务，多选删除或清空记录 |
+| 管理导出任务 | 分类查看会话、朋友圈、表情包、收藏和年报任务，多选删除或清空记录 |
 | 跟随个人偏好 | 八种主题色、窗口位置与尺寸、会话排序自动记忆，HTML 随主题导出 |
 | 接收软件消息 | Markdown 公告和已读记忆。Windows 可在软件内升级，Mac 和 Linux 可检查版本并前往发布页下载 |
 
@@ -68,7 +67,7 @@ QQ ②群　**1141395094**
 
 ## 快速开始
 
-**Mac 预览版** 适用于 M 系列芯片和 macOS 14 及以上版本，目前只支持本地备份。请先看 [Mac 使用指南](docs/macos.md)。
+**Mac 预览版** 支持运行 macOS 14 或更高版本的 Apple Silicon 和 Intel Mac，目前只支持本地备份。请先看 [Mac 使用指南](docs/macos.md)。
 
 **Linux 版** 适用于 64 位 Intel / AMD 桌面系统，使用已解密的电脑微信 4.x 备份。安装和使用请看 [Linux 使用指南](docs/linux.md)。
 

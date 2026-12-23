@@ -107,6 +107,35 @@ class StartupTutorialUiTests(unittest.TestCase):
         self.assert_tutorial_keeps_control(page)
         self.assertEqual(page.evaluate("window.__calls.filter(v=>v==='startup_reconnect').length"),1)
 
+    def test_startup_reads_once_and_replay_begins_on_first_slide(self):
+        page=self.page(seen=False, reduced_motion='no-preference')
+        first=page.locator('.app-onboarding')
+        expect(first).to_be_visible()
+        page.wait_for_function("()=>document.fonts.status==='loaded' && document.querySelector('.app-onboarding:not([data-preparing])')")
+        self.assertEqual(page.evaluate("window.__calls.filter(v=>v==='tutorial_status').length"),1)
+        first.locator('.onboarding-next').click()
+        expect(first.locator('.onboarding-kicker')).to_contain_text('02 /')
+        first.locator('.onboarding-skip').click()
+        page.locator('#nav-settings').click()
+        page.get_by_role('button',name='重新播放入门教程',exact=True).click()
+        expect(first.locator('.onboarding-kicker')).to_contain_text('01 /')
+        self.assertNotIn('startup_reconnect',page.evaluate('window.__calls'))
+
+    def test_resource_guides_finish_before_loading_the_initial_list(self):
+        page=self.page(seen=True,assets_seen=False,reduced_motion='no-preference')
+        for kind in ('moments','stickers','favorites'):
+            count=page.evaluate("window.__calls.filter(a=>a==='account_assets').length")
+            page.locator('#nav-'+kind).click()
+            guide=page.locator('.asset-tutorial')
+            expect(guide).to_be_visible()
+            page.wait_for_function("""()=>{
+              const cards=Array.from(document.querySelectorAll('.asset-tutorial:not([data-preparing]) .tutorial-step'))
+              return cards.length===3 && cards.every(card=>getComputedStyle(card).opacity==='1')
+            }""")
+            self.assertEqual(page.evaluate("window.__calls.filter(a=>a==='account_assets').length"),count)
+            guide.get_by_role('button',name='关闭教程',exact=True).click()
+            page.wait_for_function("count=>window.__calls.filter(a=>a==='account_assets').length>count",arg=count)
+
     def test_resource_tutorial_waits_for_startup_decision_without_marking_an_unseen_page(self):
         page=self.page(saved_account=False,assets_seen=False,app_tutorial_delay=700)
         page.evaluate("window.__wce.setTab('moments')")
