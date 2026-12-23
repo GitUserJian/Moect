@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.request import HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT/'core')]
+sys.path.insert(0, str(ROOT))
 from core.plugin_spec import MAX_LICENSE, MAX_THEME, validate_license, validate_theme
 from core.plugin_submissions import CONSENT, FIELDS, parse_submission
 

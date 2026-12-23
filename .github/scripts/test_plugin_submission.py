@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from check_plugin_submission import CONSENT, FIELDS, check
-from plugin_spec import MAX_LICENSE, MAX_THEME, validate_theme
+from core.plugin_spec import MAX_LICENSE, MAX_THEME, validate_theme
 
 
 class SubmissionTests(unittest.TestCase):
