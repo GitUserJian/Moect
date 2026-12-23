@@ -54,10 +54,10 @@ def check(body, read=fetch):
         raise ValueError('请详细说明插件用途和使用方式。')
     if consent not in ('- [x] ' + CONSENT, '- [X] ' + CONSENT):
         raise ValueError('请确认有权分发并已脱敏。')
-    if kind == '其他类型（需接口评审）':
+    if kind in ('功能类型', '其他类型（需接口评审）'):
         return '表单字段检查通过，所需接口和数据权限待人工评审。'
     if kind != '配色主题' or platforms != PLATFORMS or access != '无':
-        raise ValueError('配色主题请选择全部三个系统，数据访问与联网填“无”。其他能力请选择其他类型。')
+        raise ValueError('配色主题请选择全部三个系统，数据访问与联网填“无”。其他能力请选择「功能类型」。')
     prefix = f'{match[1]}/{sha.lower()}/'
     theme = validate_theme(read(prefix + 'plugin.json', MAX_THEME))
     if (theme['id'], theme['version']) != (key, number):

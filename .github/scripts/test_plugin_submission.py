@@ -26,13 +26,15 @@ class SubmissionTests(unittest.TestCase):
         text = (Path(__file__).resolve().parents[1]/'ISSUE_TEMPLATE/plugin.yml').read_text(encoding='utf-8')
         self.assertEqual(tuple(re.findall(r'^      label: (.+)$', text, re.M)), FIELDS)
         self.assertIn('- label: ' + CONSENT, text)
+        self.assertIn('        - 功能类型\n', text)
         self.assertIn('通过', self.submit())
         prefix = 'example/colors/' + 'a'*40 + '/'
         self.assertEqual([call.args for call in self.read.mock_calls],
                          [(prefix+'plugin.json', MAX_THEME), (prefix+'LICENSE', MAX_LICENSE)])
 
     def test_other_requires_review(self):
-        self.assertIn('人工评审', self.submit(插件类型='其他类型（需接口评审）', 兼容系统='Linux', 数据访问与联网='读取选定音频'))
+        for kind in ('功能类型', '其他类型（需接口评审）'):
+            self.assertIn('人工评审', self.submit(插件类型=kind, 兼容系统='Linux', 数据访问与联网='读取选定音频'))
         self.read.assert_not_called()
 
     def test_reject_before_fetch(self):

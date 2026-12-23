@@ -7,14 +7,14 @@ body:
       value: |
         请先阅读[投稿指南和示例](https://github.com/mofan6/Moect/blob/main/docs/plugin-submission.md)。每次只提交一个版本，标题写上插件名称。
         这里的内容会公开。请勿上传真实聊天记录、账号信息、密钥或未脱敏的截图。
-        配色主题可自动检查。其他类型请说明所需接口，先由维护者评审。所有投稿都需要人工审核。
+        配色主题可自动检查。功能类型请说明所需接口，先由维护者评审。所有投稿都需要人工审核。
   - type: dropdown
     id: kind
     attributes:
       label: 插件类型
       options:
         - 配色主题
-        - 其他类型（需接口评审）
+        - 功能类型
     validations:
       required: true
   - type: input
@@ -71,14 +71,14 @@ body:
     id: features
     attributes:
       label: 功能说明
-      description: 简述用途、使用方式及验证步骤。更新时请说明改动。其他类型请列出需要 Moect 提供的接口。
+      description: 简述用途、使用方式及验证步骤。更新时请说明改动。功能类型请列出需要 Moect 提供的接口。
     validations:
       required: true
   - type: textarea
     id: permissions
     attributes:
       label: 数据访问与联网
-      description: 配色主题请填“无”。其他类型请说明读取或写入哪些数据、用途、是否联网及请求目标。
+      description: 配色主题请填“无”。功能类型请说明读取或写入哪些数据、用途、是否联网及请求目标。
       placeholder: 无
     validations:
       required: true
