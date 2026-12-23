@@ -34,11 +34,13 @@ class SubmissionTests(unittest.TestCase):
 
     def test_other_requires_review(self):
         for kind in ('功能类型', '其他类型（需接口评审）'):
-            self.assertIn('人工评审', self.submit(插件类型=kind, 兼容系统='Linux', 数据访问与联网='读取选定音频'))
+            self.assertIn('人工评审', self.submit(插件类型=kind, 数据访问与联网='读取选定音频'))
+            with self.assertRaisesRegex(ValueError, '三个系统'):
+                self.submit(插件类型=kind, 兼容系统='Linux', 数据访问与联网='读取选定音频')
         self.read.assert_not_called()
 
     def test_reject_before_fetch(self):
-        for field, value in [('插件 ID', 'con'), ('插件 ID', 'sensevoice'), ('插件 ID', '../x'),
+        for field, value in [('兼容系统', 'Windows, macOS'), ('插件 ID', 'con'), ('插件 ID', 'sensevoice'), ('插件 ID', '../x'),
                              ('源码仓库', 'https://github.com/x/..'), ('源码仓库', 'https://github.com@host/x/y'),
                              ('提交 SHA', 'main'), ('版本号', '01.0.0'), ('数据访问与联网', '需要联网'),
                              ('功能说明', '描述\n### 版本号\n伪造字段'), ('投稿确认', '- [ ] ' + CONSENT)]:

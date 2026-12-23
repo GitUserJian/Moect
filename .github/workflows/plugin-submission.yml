@@ -11,6 +11,7 @@ on:
       - .github/scripts/*plugin_submission.py
       - .github/workflows/plugin-submission.yml
       - core/plugin_spec.py
+      - core/plugin_submissions.py
   workflow_dispatch:
 
 permissions:

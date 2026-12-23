@@ -5,9 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
+        ![🔴 每个版本都要严格审核，严防用户信息泄露，须完整兼容 Windows、macOS 和 Linux。](https://raw.githubusercontent.com/mofan6/Moect/main/docs/images/plugin-review.svg)
+
         请先阅读[投稿指南和示例](https://github.com/mofan6/Moect/blob/main/docs/plugin-submission.md)。每次只提交一个版本，标题写上插件名称。
         这里的内容会公开。请勿上传真实聊天记录、账号信息、密钥或未脱敏的截图。
-        配色主题可自动检查。功能类型请说明所需接口，先由维护者评审。所有投稿都需要人工审核。
+        **首次上架和后续更新均须人工审核。** 请说明三端验证结果及数据访问范围。自动检查通过后仍需等待审核。
   - type: dropdown
     id: kind
     attributes:
@@ -59,7 +61,7 @@ body:
     id: platforms
     attributes:
       label: 兼容系统
-      description: 可多选。配色主题适用于三个系统，请全部勾选。
+      description: 所有插件均须兼容以下三个系统，请逐一验证后全部勾选。
       multiple: true
       options:
         - Windows
@@ -71,7 +73,7 @@ body:
     id: features
     attributes:
       label: 功能说明
-      description: 简述用途、使用方式及验证步骤。更新时请说明改动。功能类型请列出需要 Moect 提供的接口。
+      description: 简述用途、使用方式，并写明在三个系统上的验证步骤及结果。更新时请说明改动。功能类型请列出需要 Moect 提供的接口。
     validations:
       required: true
   - type: textarea

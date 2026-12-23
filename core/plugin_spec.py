@@ -19,6 +19,22 @@ def validate_version(number):
         raise ValueError('版本号应为三段数字，如 1.0.0，每段最多 5 位且不带前导零。')
 
 
+def validate_compatibility(rule):
+    """Optional in v1. Limits are inclusive and apply to Moect, not the plugin version."""
+    if not isinstance(rule, dict) or rule.keys() - {'api', 'minMoect', 'maxMoect'}:
+        raise ValueError('请检查 compatibility 中声明的接口与 Moect 版本范围。')
+    api = rule.get('api', 1)
+    if type(api) is not int or not 1 <= api <= 65535:
+        raise ValueError('插件接口版本必须为正整数。')
+    for field in ('minMoect', 'maxMoect'):
+        if field in rule:
+            validate_version(rule[field])
+    if ('minMoect' in rule and 'maxMoect' in rule and
+            tuple(map(int, rule['minMoect'].split('.'))) > tuple(map(int, rule['maxMoect'].split('.')))):
+        raise ValueError('Moect 最低版本不可高于最高版本。')
+    return rule
+
+
 def _unique(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -41,8 +57,10 @@ def validate_theme(raw: bytes) -> dict:
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         raise ValueError('请检查 plugin.json 的 JSON 语法及 UTF-8 编码。') from None
     fields = {'id', 'name', 'version', 'type', 'description', 'light', 'dark'}
-    if not isinstance(item, dict) or item.keys() != fields or item['type'] != 'theme':
-        raise ValueError('请按示例填写 plugin.json 的七个字段，type 必须为 theme。')
+    if not isinstance(item, dict) or item.keys() - {'compatibility'} != fields or item['type'] != 'theme':
+        raise ValueError('请按示例填写 plugin.json 的必需字段，type 必须为 theme。')
+    if 'compatibility' in item:
+        validate_compatibility(item['compatibility'])
     validate_id(item['id'])
     validate_version(item['version'])
     for key, lo, hi in (('name', 2, 24), ('description', 5, 120)):
