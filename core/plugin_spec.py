@@ -1,0 +1,69 @@
+"""Moect declarative theme v1. Shared by submission checks, publisher and client."""
+import json
+import re
+
+MAX_THEME = 4096
+MAX_LICENSE = 65536
+RESERVED = {'sensevoice', 'violet', 'blue', 'cyan', 'green', 'orange', 'rose', 'red', 'slate'}
+
+
+def validate_id(key):
+    if (not isinstance(key, str) or not re.fullmatch('[a-z][a-z0-9-]{2,39}', key)
+            or key in RESERVED or re.fullmatch(r'con|prn|aux|nul|(?:com|lpt)[0-9]', key)):
+        raise ValueError('插件 ID 应为 3–40 位小写字母、数字或连字符，须以字母开头，并避开保留名称。')
+
+
+def validate_version(number):
+    part = r'(?:0|[1-9][0-9]{0,4})'
+    if not isinstance(number, str) or not re.fullmatch(rf'{part}\.{part}\.{part}', number):
+        raise ValueError('版本号应为三段数字，如 1.0.0，每段最多 5 位且不带前导零。')
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('plugin.json 含有重复字段。')
+    return result
+
+
+def _luminance(color):
+    def linear(byte):
+        v = byte / 255
+        return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    return sum(w * linear(b) for w, b in zip((.2126, .7152, .0722), bytes.fromhex(color[1:])))
+
+
+def validate_theme(raw: bytes) -> dict:
+    if len(raw) > MAX_THEME:
+        raise ValueError('plugin.json 不能超过 4096 字节。')
+    try:
+        item = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError('请检查 plugin.json 的 JSON 语法及 UTF-8 编码。') from None
+    fields = {'id', 'name', 'version', 'type', 'description', 'light', 'dark'}
+    if not isinstance(item, dict) or item.keys() != fields or item['type'] != 'theme':
+        raise ValueError('请按示例填写 plugin.json 的七个字段，type 必须为 theme。')
+    validate_id(item['id'])
+    validate_version(item['version'])
+    for key, lo, hi in (('name', 2, 24), ('description', 5, 120)):
+        text = item[key]
+        if (not isinstance(text, str) or not lo <= len(text) <= hi
+                or text != text.strip() or not text.isprintable()):
+            raise ValueError(f'{key} 需为 {lo}–{hi} 个可见字符，不能含换行或首尾空格。')
+    for key, background in (('light', '#FFFFFF'), ('dark', '#202020')):
+        color = item[key]
+        if not isinstance(color, str) or not re.fullmatch('#[0-9A-Fa-f]{6}', color):
+            raise ValueError(f'{key} 请使用 #RRGGBB 格式的颜色。')
+        low, high = sorted((_luminance(color), _luminance(background)))
+        if (high + .05) / (low + .05) < 4.5:
+            raise ValueError(f'{key} 和 {background} 的对比度需达到 4.5∶1。')
+    return item
+
+
+def validate_license(raw: bytes):
+    try:
+        text = raw.decode('utf-8-sig') if len(raw) <= MAX_LICENSE else ''
+    except UnicodeError:
+        text = ''
+    if not text.strip() or '\x00' in text:
+        raise ValueError('LICENSE 须为非空 UTF-8 纯文本，最大 64 KiB。')
