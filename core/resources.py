@@ -41,7 +41,6 @@ FILE_INDEX = """
     CREATE INDEX by_name ON files(name);
     CREATE INDEX by_stem ON files(stem);
 """
-FORWARD_EXTENSIONS = {'.dat','.pic','.jpg','.jpeg','.png','.gif','.webp','.wxgf','.mp4','.mov','.silk','.mp3','.wav'}
 INDEX_EXCLUSIONS = {'.db','.db-wal','.db-shm','.log','.ini'}
 
 def media_url(url):
@@ -185,7 +184,10 @@ def media_index_rows(bases, cancel, *, forward=False):
                             remaining -= 1
                         name = entry.name.casefold()
                         stem, suffix = os.path.splitext(name)
-                        if (forward and suffix not in FORWARD_EXTENSIONS) or (not forward and suffix in INDEX_EXCLUSIONS):
+                        # Forwarded records can reference documents and less common
+                        # image formats in the original chat's attachment directory.
+                        # Match by explicit digest below rather than limiting formats.
+                        if suffix in INDEX_EXCLUSIONS:
                             continue
                         yield name, stem, entry.path, scoped, info.st_mtime
             except OSError:
