@@ -31,19 +31,35 @@ class StartupTutorialUiTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.browser.close();cls.playwright.stop();cls.server.shutdown();cls.server.server_close();cls.thread.join()
 
-    def page(self,seen=False,saved_account=True,online=None,images=None,read_remaining=0,assets_seen=True,reduced_motion='reduce',app_tutorial_delay=0):
+    def page(self,seen=False,saved_account=True,online=None,images=None,read_remaining=0,assets_seen=True,reduced_motion='reduce',app_tutorial_delay=0,hold_startup=False):
         context=self.browser.new_context(viewport={'width':1080,'height':800},reduced_motion=reduced_motion)
         self.addCleanup(context.close)
         page=context.new_page()
-        fixture={'seen':seen,'saved_account':saved_account,'online':online,'images':images or {},'read_remaining':read_remaining,'assets_seen':assets_seen,'app_tutorial_delay':app_tutorial_delay}
+        fixture={'seen':seen,'saved_account':saved_account,'online':online,'images':images or {},'read_remaining':read_remaining,'assets_seen':assets_seen,'app_tutorial_delay':app_tutorial_delay,'hold_startup':hold_startup}
+        if hold_startup and reduced_motion=='no-preference':
+            from core.startup_cards import card_images, startup_payload
+            fixture['startup']=startup_payload(card_images(ROOT/'ui-qce',palette('light','violet')))
         page.add_init_script('window.__fixture='+json.dumps(fixture)+r''';
           window.__calls=[];
-          window.__imageCalls=[];
+          window.__imageCalls=[];window.__cachedOnly=[];
+          new MutationObserver((changes,observer)=>{
+            if(document.querySelector('body>img[inert]')){window.__coverPainted=true;observer.disconnect()}
+          }).observe(document,{childList:true,subtree:true});
           const online=window.__fixture.online||{configured:false,checking:false,initial_check_done:true,revision:0,error:'',has_update:false,unread_count:0,announcements:[],download:{status:'idle'}};
           const state={version:'1.2.0',theme:'light',accent:'violet',appearance:{},export_dir:'Synthetic exports',tasks:[],online,session_sort:{field:'lastActivity',order:'desc'},
             library:window.__fixture.saved_account?{name:'Synthetic saved account',profile:{},live:true,demo:false}:null};
           window.pywebview={api:{invoke:async(action,payload={})=>{
             window.__calls.push(action);
+            if(action==='window_startup')return {result:window.__fixture.startup};
+            if(window.__fixture.hold_startup){
+              if(action==='online_check'||action==='startup_reconnect')return new Promise(()=>{});
+              if(action==='window_ready'){
+                window.__homeFrame=[!!document.getElementById('nav-overview')?.getClientRects().length,
+                  [...document.fonts].filter(f=>f.status==='loaded').length>=2,
+                  !!document.querySelector('.app-onboarding,.notice-dialog')];
+                await new Promise(done=>{window.__dismissCover=done});
+              }
+            }
             if(action==='tutorial_status'&&payload.kind==='app'&&window.__fixture.app_tutorial_delay)
               await new Promise(resolve=>setTimeout(resolve,window.__fixture.app_tutorial_delay));
             let result={ok:true};
@@ -59,7 +75,7 @@ class StartupTutorialUiTests(unittest.TestCase):
             else if(action==='online_status'||action==='online_check')result=online;
             else if(action==='notice_focus')result={remaining:window.__fixture.read_remaining};
             else if(action==='online_image'){
-              window.__imageCalls.push(payload.url);
+              window.__imageCalls.push(payload.url);window.__cachedOnly.push(!!payload.cached_only);
               await new Promise(resolve=>setTimeout(resolve,70));
               result={url:window.__fixture.images[payload.url]||''};
             }
@@ -69,7 +85,8 @@ class StartupTutorialUiTests(unittest.TestCase):
             return {result:structuredClone(result)};
           }}};
         ''')
-        page.goto(self.url);page.wait_for_function('()=>window.__ready===true')
+        page.goto(self.url)
+        if not hold_startup:page.wait_for_function('()=>window.__ready===true')
         return page
 
     def assert_tutorial_keeps_control(self,page):
@@ -81,6 +98,86 @@ class StartupTutorialUiTests(unittest.TestCase):
         next_button=page.locator('.onboarding-next');next_button.click()
         page.wait_for_function("()=>document.querySelector('.onboarding-kicker')?.textContent.includes('02 / 导出聊天')")
         self.assertEqual(page.locator('[data-qce-toaster]').count(),0)
+
+    def test_startup_unfolds_the_live_panel_without_resizing_the_document(self):
+        page=self.page(seen=True,hold_startup=True,reduced_motion='no-preference')
+        page.wait_for_function('()=>!!window.__dismissCover')
+        page.locator('#startup .startup-center').wait_for(state='visible')
+        # The native cover is still painting the progress bar. The first web frame
+        # must match its 100% pose, even when a slow host delays the acknowledgement.
+        self.assertTrue(page.evaluate("""async()=>{
+          const bar=document.querySelector('.startup-track'),card=document.querySelector('#startup > img')
+          const left=card.getBoundingClientRect().x
+          await new Promise(resolve=>setTimeout(resolve,260))
+          return !window.__ready && card.getBoundingClientRect().x===left &&
+            bar.getBoundingClientRect().width===224 && getComputedStyle(bar).opacity==='1'
+         }"""))
+        self.assertTrue(page.evaluate("document.getElementById('root').inert"))
+        page.evaluate("window.__dismissCover()")
+        page.wait_for_function("()=>document.querySelector('[data-home-panel]').getAnimations().length>0")
+        result=page.evaluate("""()=>{
+          const root=document.getElementById('root'), splash=document.getElementById('startup')
+          const panel=root.querySelector('[data-home-panel]'), overview=panel.querySelector('.overview-scroll')
+          const avatar=panel.querySelector('[data-home-avatar]'), icon=splash.querySelector('.startup-brand')
+          const nav=document.getElementById('nav-overview'), doc=document.documentElement
+          const layout=()=>[doc.clientWidth,doc.scrollWidth,doc.clientHeight,doc.scrollHeight,
+            root.getBoundingClientRect().y,nav.getBoundingClientRect().x,overview.getBoundingClientRect().x,overview.clientWidth]
+          const baseline=layout(), clips=new Set()
+          const timeline=[...splash.getAnimations({subtree:true}),...panel.getAnimations({subtree:true}),
+            ...root.querySelector('[data-home-nav]').getAnimations()].filter(a=>a.effect.getTiming().fill==='both')
+          const frames=[]
+          for(const a of timeline)a.pause()
+          for(let ms=0;ms<=820;ms+=10){
+            for(const a of timeline)a.currentTime=ms
+            clips.add(getComputedStyle(panel).clipPath)
+            if(String(layout())!==String(baseline))frames.push([ms,...layout()])
+          }
+          const a=avatar.getBoundingClientRect(),b=icon.getBoundingClientRect()
+          const drift=Math.hypot(a.x+a.width/2-b.x-b.width/2,a.y+a.height/2-b.y-b.height/2)
+          const overlays=splash.getAnimations().length+root.getAnimations().length
+          for(const anim of timeline)anim.finish()
+          return {baseline,frames,drift,overlays,steps:clips.size}
+        }""")
+        self.assertEqual(result['baseline'][:5],[1080,1080,800,800,0])
+        self.assertEqual(result['frames'],[])
+        self.assertGreater(result['steps'],20)
+        self.assertLess(result['drift'],1)
+        self.assertEqual(result['overlays'],0)
+        page.wait_for_function("()=>window.__ready&&!document.getElementById('startup')&&!document.getElementById('root').inert")
+        self.assertEqual(page.evaluate("""()=>{const p=document.querySelector('.overview-scroll')
+          return [document.getElementById('nav-overview').getBoundingClientRect().x,p.getBoundingClientRect().x,p.clientWidth]}"""),
+          result['baseline'][5:])
+        page.locator('#nav-tasks').click()
+
+    def test_window_resize_during_startup_releases_the_live_overview(self):
+        page=self.page(seen=True,hold_startup=True,reduced_motion='no-preference')
+        page.wait_for_function('()=>!!window.__dismissCover')
+        page.evaluate('window.__dismissCover()')
+        page.wait_for_function("()=>document.querySelector('[data-home-panel]').getAnimations().length>0")
+        page.set_viewport_size({'width':1062,'height':680})
+        page.wait_for_function("()=>window.__ready&&!document.body.classList.contains('opening')")
+        self.assertEqual(page.evaluate("""()=>[getComputedStyle(document.querySelector('[data-home-panel]')).clipPath,
+          document.documentElement.scrollHeight,document.documentElement.scrollWidth]"""),['none',680,1062])
+        page.locator('#nav-tasks').click()
+
+    def test_first_frame_ready_while_background_jobs_are_pending(self):
+        page=self.page(seen=True,saved_account=True,hold_startup=True)
+        page.wait_for_function('()=>!!window.__dismissCover')
+        self.assertEqual(page.evaluate('window.__homeFrame'),[True,True,False])
+        self.assertIn('online_check',page.evaluate('window.__calls'))
+        self.assertIn('startup_reconnect',page.evaluate('window.__calls'))
+        self.assertFalse(page.evaluate('!!window.__ready'))
+        page.evaluate('window.__dismissCover()')
+        page.wait_for_function('()=>window.__ready===true')
+        self.assertEqual(page.evaluate("window.__calls.filter(v=>v==='window_ready').length"),1)
+
+    def test_first_run_tutorial_only_starts_after_cover_is_gone(self):
+        page=self.page(seen=False,saved_account=False,hold_startup=True)
+        page.wait_for_function('()=>!!window.__dismissCover')
+        self.assertEqual(page.evaluate('window.__homeFrame'),[True,True,False])
+        self.assertNotIn('tutorial_seen',page.evaluate('window.__calls'))
+        page.evaluate('window.__dismissCover()')
+        page.locator('.app-onboarding').wait_for(state='visible')
 
     def test_clean_and_inherited_first_launch_stay_manual_after_finishing_or_reloading_tutorial(self):
         for saved in (False,True):
@@ -280,7 +377,10 @@ class StartupTutorialUiTests(unittest.TestCase):
             with self.subTest(newer=newer):
                 page=self.page(seen=True,saved_account=False,online=self.online(newer=newer))
                 page.wait_for_selector('.online-update-shortcut')
-                page.wait_for_function("()=>window.__calls.filter(v=>v==='online_status').length>=2")
+                page.wait_for_function("()=>window.__calls.includes('online_check')&&window.__calls.includes('online_status')")
+                calls=page.evaluate("window.__calls")
+                self.assertEqual(calls.count('online_check'),1)
+                self.assertEqual(calls.count('online_status'),1)
                 self.assertEqual(page.locator('.online-update-shortcut.available').count(),int(newer))
                 self.assertEqual(page.locator('.online-update-dot').count(),int(newer))
                 self.assertEqual(page.locator('.online-update-shortcut').inner_text(),'')
@@ -308,6 +408,28 @@ class StartupTutorialUiTests(unittest.TestCase):
         self.assertEqual(page.locator('.update-dialog').count(),0)
         self.assertEqual(page.get_by_role('dialog').count(),1)
 
+    def test_first_and_repeat_dialog_start_on_first_frame_and_can_be_cancelled(self):
+        page=self.page(seen=True,saved_account=False,reduced_motion='no-preference')
+        button=page.locator('.online-update-shortcut')
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                button.evaluate('''button=>{
+                  window.__opening=new Promise(resolve=>button.addEventListener('click',()=>{
+                    requestAnimationFrame(()=>{
+                      const dialog=document.querySelector('.update-dialog[data-state=open]')
+                      const overlay=document.querySelector('[data-moect-window-overlay][data-state=open]')
+                      const active=(node,property)=>node?.getAnimations().some(a=>a.transitionProperty===property)
+                      resolve([active(dialog,'scale'),active(overlay,'opacity')])
+                    })
+                  },{capture:true,once:true}))
+                }''')
+                button.click()
+                self.assertEqual(page.evaluate('window.__opening'),[True,True])
+                self.assertEqual(page.locator('#dialog-warmup').count(),0)
+                page.keyboard.press('Escape')
+                page.locator('[data-moect-window-overlay]').wait_for(state='detached')
+                self.assertEqual(page.locator('.update-dialog').count(),0)
+
     def test_startup_announcement_reuses_button_opening_animation(self):
         page=self.page(seen=True,saved_account=False,online=self.online(notices=True),reduced_motion='no-preference')
         page.add_init_script('''
@@ -316,7 +438,8 @@ class StartupTutorialUiTests(unittest.TestCase):
             const dialog=event.target;
             if(event.propertyName!=='scale'||!dialog.matches('.notice-dialog[data-state="open"]'))return;
             const transition=dialog.getAnimations().find(animation=>animation.transitionProperty==='scale');
-            window.__announcementAnimations.push({duration:transition.effect.getTiming().duration,
+            window.__announcementAnimations.push({warming:!!document.getElementById('dialog-warmup'),
+              duration:transition.effect.getTiming().duration,
               keyframes:transition.effect.getKeyframes().map(({scale,easing})=>[scale,easing])});
           });
         ''')
@@ -328,6 +451,7 @@ class StartupTutorialUiTests(unittest.TestCase):
         page.get_by_role('button',name='公告',exact=True).click()
         page.wait_for_function('()=>window.__announcementAnimations.length===2')
         automatic,manual=page.evaluate('window.__announcementAnimations')
+        self.assertFalse(automatic['warming'])
         self.assertEqual(automatic,manual)
         self.assertLess(float(automatic['keyframes'][0][0]),.95)
 
@@ -360,6 +484,36 @@ class StartupTutorialUiTests(unittest.TestCase):
                         self.assertTrue(metrics['contained']);self.assertTrue(metrics['insideWindow'])
                         self.assertFalse(metrics['overlap'])
                         a,b,c=metrics['centers'];self.assertAlmostEqual(b-a,c-b,delta=1)
+
+    def test_first_notice_uses_only_cached_cover_before_click_and_reuses_it(self):
+        online=self.online(notices=True)
+        source='https://updates.example.invalid/preview.png'
+        online['announcements'][0].update(read=True,body='![cover]('+source+')',assets={source:'a'*64})
+        online['unread_count']=0
+        data_url='data:image/png;base64,'+base64.b64encode(PNG).decode('ascii')
+        page=self.page(seen=True,saved_account=False,online=online,images={source:data_url},reduced_motion='no-preference')
+        page.wait_for_function("()=>window.__coverPainted&&!document.querySelector('body>img[inert]')")
+        self.assertEqual(page.evaluate("window.__cachedOnly"),[True])
+        self.assertEqual(page.evaluate("window.__calls.filter(a=>a==='notice_focus'||a==='notice_read')"),[])
+        for _ in range(2):
+            page.locator('.online-notice-shortcut').click()
+            picture=page.locator('.notice-dialog .online-markdown img')
+            picture.wait_for(state='attached')
+            self.assertEqual(picture.get_attribute('src'),data_url)
+            page.keyboard.press('Escape')
+            page.locator('.notice-dialog').wait_for(state='detached')
+        self.assertEqual(page.evaluate('window.__imageCalls'),[source])
+
+    def test_new_notice_waits_for_opening_spring_before_inserting_picture(self):
+        online=self.online(notices=True)
+        source='https://updates.example.invalid/uncached.png'
+        online['announcements'][0].update(body='![cover]('+source+')',assets={source:'b'*64})
+        image='data:image/png;base64,'+base64.b64encode(PNG).decode('ascii')
+        page=self.page(seen=True,saved_account=False,online=online,images={source:image},reduced_motion='no-preference')
+        page.locator('.notice-dialog .online-markdown img').wait_for(state='attached')
+        self.assertEqual(page.evaluate("window.__cachedOnly"),[False])
+        self.assertFalse(page.evaluate("""document.querySelector('.notice-dialog').getAnimations()
+          .some(a=>a.transitionProperty==='scale'&&a.playState==='running')"""))
 
     def test_announcement_image_survives_read_timer_and_status_refresh_without_remounting(self):
         online=self.online(notices=True)

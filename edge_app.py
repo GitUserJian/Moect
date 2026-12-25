@@ -55,7 +55,9 @@ UI=BASE/'ui-qce'
 
 
 class Api:
-    def __init__(self,service):self._service=service;self._window=None;self._frame=None
+    def __init__(self,service):
+        self._service=service
+        self._window=self._frame=self._cover=None
 
     def _paint_frame(self):
         from System import Action
@@ -72,6 +74,14 @@ class Api:
             check_request_size(action, payload)
             svc=self._service;window=self._window
             if action.startswith('window_'):
+                if action=='window_startup':
+                    cover=self._cover
+                    return {'result':cover.payload() if cover else None}
+                if action=='window_ready':
+                    if self._cover:
+                        self._cover.finish()
+                        self._cover=None
+                    return {'result':True}
                 if action=='window_overlay':
                     if not isinstance(payload.get('active'),bool):raise ValueError('窗口遮罩状态无效')
                     # Compatibility only. The WebView now covers the full client
@@ -164,7 +174,9 @@ class Api:
         from System.Windows.Forms import Padding
         def install():
             form=self._window.native
-            form.BackColor=ColorTranslator.FromHtml(self._service.appearance()['background'])
+            from core.startup_cover import StartupCover
+            palette=self._service.appearance()
+            form.BackColor=ColorTranslator.FromHtml(palette['background'])
             self._frame=NativeFrame(form.Handle.ToInt64())
             self._frame.hideBorder()
             self._placement=WindowPlacement(form,self._service,self._frame)
@@ -200,6 +212,8 @@ class Api:
             if form.webview.CoreWebView2 is not None:browser_ready()
             icon=BASE/'ui-qce/icon.ico'
             if icon.exists():form.Icon=Icon(str(icon))
+            self._cover=StartupCover(form,self._frame,palette,self._cards.result())
+            self._cards=None
         self._window.native.Invoke(Action(install))
 
 
@@ -225,7 +239,13 @@ def main():
 
 def run_window(args, service):
     if args.demo:service.demo()
+    from concurrent.futures import ThreadPoolExecutor
+    from core.startup_cards import card_images
     api=Api(service)
+    # Draw the native splash while pywebview starts the runtime.
+    worker=ThreadPoolExecutor(max_workers=1)
+    api._cards=worker.submit(card_images,UI,service.appearance())
+    worker.shutdown(wait=False)
     window=webview.create_window('Moect · 聊天记录归档',(UI/'index.html').as_uri(),
         js_api=api,width=DEFAULT_SIZE[0],height=DEFAULT_SIZE[1],min_size=MIN_SIZE,frameless=True,
         easy_drag=False,shadow=True,background_color=service.appearance()['background'])

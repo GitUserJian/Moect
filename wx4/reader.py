@@ -1010,15 +1010,13 @@ class Wx4Data:
             return out
 
         if sub_i in (19, 20, 7, 14):
-            rec = _find(root, "recorditem")
+            from .forward import forward_items, record_element
+            rec = record_element(root)
             items = []
             if rec is not None:
                 payload=rec.text if rec.text and rec.text.strip() else ET.tostring(rec,encoding='unicode')
                 msg['_forward_xml']=payload
-                inner = _xml(payload)
-                if inner is not None:
-                    listing=_find(inner,'datalist')
-                    items = (listing if listing is not None else inner).findall('dataitem')
+                items = forward_items(_xml(payload))
             out["kind"] = "chatrecord"
             out['extra']['forward_count']=len(items)
             out['extra']['forward_preview'] = [label[:100] for item in items[:3]

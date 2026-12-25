@@ -35,13 +35,28 @@ def record_directory(packed):
     try:
         outer = dict(fields(packed))
         name = dict(fields(outer.get(9, b''))).get(1, b'').decode('ascii')
-        return name.lower() if re.fullmatch('[a-fA-F0-9]{16}', name) else ''
+        return name if re.fullmatch('[a-fA-F0-9]{16}', name) else ''
     except (IndexError, ValueError, UnicodeError):return ''
+
+
+def record_element(root):
+    """Find the outer record even when nested records use the other spelling."""
+    return next((n for n in root.iter() if n.tag in ('recordxml','recorditem')), None)
+
+
+def forward_items(root):
+    """Pick the first container with direct items, never a child record's list."""
+    if root is not None:
+        for node in root.iter():
+            items = node.findall('dataitem')
+            if items or node.tag == 'datalist':
+                return items
+    return []
 
 
 def build_forward(data,parent,limit=5000,depth=0,budget=None):
     # Delayed import: reader describes a forward without recursively parsing it.
-    from .reader import _xml,_find,_txt,location_details
+    from .reader import _xml,_txt,location_details
     budget=budget if budget is not None else [limit]
     title=parent.get('extra',{}).get('title') or '转发的聊天记录'
     result={'title':title,'messages':[],'count':0,'truncated':False}
@@ -56,8 +71,7 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
     if root is None:
         result['notice']='转发明细的格式尚不能解析，已保留标题和摘要。'
         return result
-    container=_find(root,'datalist')
-    items=container.findall('dataitem') if container is not None else root.findall('dataitem')
+    items=forward_items(root)
     result['title']=root.findtext('title') or title
     result['total']=len(items)
     types={1:(1,'text'),2:(3,'image'),3:(34,'voice'),4:(43,'video'),
@@ -76,6 +90,13 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
         try:kind_number=int(item.attrib.get('datatype') or item.findtext('datatype') or 0)
         except ValueError:kind_number=0
         base,kind=types.get(kind_number,(0,'other'))
+        nested_xml = None
+        if kind=='chatrecord':
+            # Detach this level before descendant lookups can borrow the child's fields.
+            nested=record_element(item)
+            if nested is not None:
+                nested_xml=nested.text if nested.text and nested.text.strip() else ET.tostring(nested,encoding='unicode')
+                nested.clear()
         content=_txt(item,'datadesc') or ''
         name=_txt(item,'sourcename') or _txt(item,'displayname') or '转发消息'
         user=_txt(item,'fromusr') or _txt(item,'realchatname') or ''
@@ -110,6 +131,8 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
             if kind=='emoji':child['content']=content if content.lstrip().startswith('<') else source
             if _txt(item,'datafmt').lower() in ('gif','webp') and kind=='image':child['kind']='emoji'
         elif kind=='file':
+            digest = (item.findtext('fullmd5') or '').strip().lower()
+            if re.fullmatch('[a-f0-9]{32}', digest):child['_forward_md5'] = digest
             child['extra']={'filename':heading or '转发附件','filesize':_txt(item,'datasize')}
             child['text']='[文件] '+child['extra']['filename']
         elif kind=='location':
@@ -123,10 +146,7 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
                 child['extra']['miniprogram']={key:_txt(item,tag) for key,tag in
                     (('appid','appid'),('username','username'),('page_path','pagepath'),('icon_url','weappiconurl'))}
         elif kind=='chatrecord':
-            nested=_find(item,'recordxml')
-            if nested is None:nested=_find(item,'recorditem')
-            if nested is not None:
-                child['_forward_xml']=nested.text if nested.text and nested.text.strip() else ET.tostring(nested,encoding='unicode')
+            if nested_xml is not None:child['_forward_xml']=nested_xml
             child['extra']['title']=heading or content or '转发的聊天记录'
             child['text']='[聊天记录] '+child['extra']['title']
             child['forward']=build_forward(data,child,limit,depth+1,budget)

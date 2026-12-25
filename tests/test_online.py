@@ -94,6 +94,19 @@ class OnlineTests(unittest.TestCase):
         data=copy.deepcopy(self.feed);data['announcements'][0]['published_at']=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat();self.accept(data);self.assertEqual(self.online.status()['unread_count'],0)
         data=copy.deepcopy(self.feed);data['announcements'][0]['min_version']='99.0.0';self.accept(data);self.assertEqual(self.online.status()['unread_count'],0)
 
+    def test_cached_only_notice_picture_never_downloads_or_uses_stale_content(self):
+        url, digest = next(iter(self.feed['announcements'][0]['assets'].items()))
+        request = {'url':url, 'digest':digest, 'cached_only':True}
+        with patch.object(self.online, '_bytes', side_effect=AssertionError('No prefetch over network')):
+            self.assertEqual(self.online.image(request), {'url':''})
+            cached = self.online.root/'images'/digest
+            cached.parent.mkdir(exist_ok=True)
+            cached.write_bytes(b'corrupt')
+            self.assertEqual(self.online.image(request), {'url':''})
+            cached.write_bytes(PNG)
+            self.assertEqual(self.online.image(dict(request,digest='0'*64)), {'url':''})
+            self.assertTrue(self.online.image(request)['url'].startswith('data:image/png;base64,'))
+
     def test_images_require_signed_hash_are_local_data_and_cache_reused(self):
         with patch.object(self.online,'_bytes',return_value=PNG) as fetch:
             image=self.online.image({'url':'https://updates.example.invalid/image.png'});self.assertTrue(image['url'].startswith('data:image/png;base64,'));self.online.image({'url':'https://updates.example.invalid/image.png'});self.assertEqual(fetch.call_count,1)
