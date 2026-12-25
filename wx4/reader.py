@@ -822,6 +822,9 @@ class Wx4Data:
         # Keep source references internal. Binary protobuf fields often contain
         # ASCII hashes/relative filenames which are lost by hex-only matching.
         msg['_resource_source'] = content + '\n' + reference_text(r['packed_info_data'])
+        if msg.get('kind') == 'chatrecord':
+            from .forward import record_directory
+            msg['_record_directory'] = record_directory(r['packed_info_data'])
         return msg
 
     def _build_msg(self, r, id2name, session, shard, *, for_export=False) -> dict:
