@@ -436,15 +436,22 @@ class ResourceStore:
         return source+'\n'+'\n'.join(text for text,_ in rows)
 
     def _candidates(self,msg):
+        record_paths = self._record_candidates(msg)
+        if record_paths and msg.get('kind') not in ('image','emoji'):
+            return record_paths
         source=self._source(msg)
         hints=msg.get('_media') or {};values=list(hints.get('hashes') or [])
         values+=HASH.findall(source);values+=hints.get('paths') or []
         if msg.get('extra',{}).get('filename'):values.append(msg['extra']['filename'])
         values+=FILENAME.findall(source)
+        if msg.get('_forward_cache') and msg.get('_forward_item') and msg.get('kind') == 'file':
+            # A missing record-local file must not borrow a same-named file
+            # from another item or record. Explicit digest fallbacks remain safe.
+            values = [value for value in values if HASH.fullmatch(str(value))]
         if not values:
-            return []
+            return record_paths
         self._index()
-        paths={};kind=msg.get('kind')
+        paths=dict.fromkeys(record_paths);kind=msg.get('kind')
         expected=Path(msg.get('extra',{}).get('filename') or '').suffix.lower()
         for value in dict.fromkeys(values):
             name=Path(str(value).replace(chr(92),'/')).name.casefold()
@@ -486,6 +493,36 @@ class ResourceStore:
             self._index_forward_media()
             return self._candidates(msg)
         return found
+
+    def _record_candidates(self, msg):
+        """Resolve positional filenames only inside this exact chat and record."""
+        cache = msg.get('_forward_cache')
+        if not msg.get('_forward_item') or not isinstance(cache, dict):return []
+        patterns = {'directory':r'[a-f0-9]{16}', 'month':r'[0-9]{4}-(?:0[1-9]|1[0-2])',
+                    'index':r'[0-9]{1,5}(?:_[0-9]{1,5}){0,5}'}
+        if any(not isinstance(cache.get(key),str) or not re.fullmatch(pattern,cache[key])
+               for key,pattern in patterns.items()):return []
+        attach = self.data.attach_dir(self.session)
+        if not attach:return []
+        scope = Path(attach).resolve()
+        if not scope.is_relative_to(Path(self.data.account_dir()).resolve()):return []
+        record = scope/cache['month']/'Rec'/cache['directory']
+        index = cache['index'];kind = msg.get('kind')
+        if kind in ('image','emoji'):
+            choices = [record/'Img'/index, record/'Img'/(index+'_t')]
+        elif kind == 'video':choices = [record/'V'/(index+ext) for ext in ('.mp4','.mov','.m4v','.avi','.mkv','.webm')]
+        elif kind == 'file':
+            name = msg.get('extra',{}).get('filename') or ''
+            if not name or name in ('.','..') or any(c in name for c in ('/',chr(92),':')):return []
+            choices = [record/'F'/index/name]
+        else:return []
+        result = []
+        for path in choices:
+            self.cancel()
+            try:
+                if path.is_file() and path.resolve() == path and path.is_relative_to(scope):result.append(path)
+            except OSError:continue
+        return result
 
     def _copy(self,source,category,blob=None,extension=None,status='available',role='main',identity_source=None):
         self.cancel()
