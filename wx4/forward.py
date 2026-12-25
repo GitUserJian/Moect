@@ -1,8 +1,42 @@
 """Bounded parsing of embedded WeChat recordinfo/dataitem conversations."""
 import hashlib
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from . import WECHAT_TIME_ZONE
+
+
+def record_directory(packed):
+    """Read the record cache directory from PackedInfoData field 9 / field 1."""
+    def fields(blob):
+        position = 0
+        def number():
+            nonlocal position
+            value = 0
+            for shift in range(0, 70, 7):
+                byte = blob[position]; position += 1
+                value |= (byte & 127) << shift
+                if byte < 128:return value
+            raise ValueError()
+        while position < len(blob):
+            tag = number()
+            if not tag >> 3:raise ValueError()
+            wire = tag & 7
+            if wire == 0:number()
+            elif wire in (1, 5):position += 8 if wire == 1 else 4
+            elif wire == 2:
+                size = number();end = position + size
+                if end > len(blob):raise ValueError()
+                yield tag >> 3, blob[position:end]
+                position = end
+            else:raise ValueError()
+            if position > len(blob):raise ValueError()
+    if not isinstance(packed, (bytes, bytearray)) or len(packed) > 4096:return ''
+    try:
+        outer = dict(fields(packed))
+        name = dict(fields(outer.get(9, b''))).get(1, b'').decode('ascii')
+        return name.lower() if re.fullmatch('[a-fA-F0-9]{16}', name) else ''
+    except (IndexError, ValueError, UnicodeError):return ''
 
 
 def build_forward(data,parent,limit=5000,depth=0,budget=None):
@@ -29,6 +63,12 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
     types={1:(1,'text'),2:(3,'image'),3:(34,'voice'),4:(43,'video'),
            5:(49,'link'),6:(48,'location'),7:(49,'link'),8:(49,'file'),
            17:(49,'chatrecord'),19:(49,'miniprogram'),22:(49,'miniprogram'),37:(47,'emoji')}
+    cache = parent.get('_forward_cache')
+    if not cache and parent.get('_record_directory') and parent.get('create_time'):
+        try:
+            month = datetime.fromtimestamp(parent['create_time'], WECHAT_TIME_ZONE).strftime('%Y-%m')
+            cache = {'directory': parent['_record_directory'], 'index': '', 'month': month}
+        except (ValueError, TypeError, OSError, OverflowError):pass
     for index,item in enumerate(items):
         if budget[0]<=0:
             result['truncated']=True;break
@@ -60,6 +100,9 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
             '_resource_source':source,'_media':data._media_hints(_xml(source)),
             '_forward_item':True,'_forward_id':hashlib.sha256((str(identifier)+str(index)).encode()).hexdigest()[:20]}
         if item.attrib.get('dataid'):child['_media']['paths'].append(item.attrib['dataid'])
+        if cache:
+            prefix = cache['index'] + '_' if cache['index'] else ''
+            child['_forward_cache'] = dict(cache, index=prefix + str(index))
         heading=_txt(item,'datatitle') or _txt(item,'title')
         if kind=='text':child['text']=content or heading
         elif kind in ('image','voice','video','emoji'):
