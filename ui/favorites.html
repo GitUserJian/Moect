@@ -91,7 +91,7 @@ const pageSize=40;
 const clock=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'});
 const searchText=new WeakMap();
 let page=0,start='',end='';
-MoectArchive.mountHeader();
+MoectArchive.mountHeader(data.name);
 const pager=MoectArchive.mountPager({pageSize,label:'收藏分页',onPage:index=>{page=index;render();scrollTo(0,0)}});
 
 function node(tag,cls,text){
@@ -258,7 +258,6 @@ function render(){
   pager.update(matched.length,page);
 }
 
-$('#title').textContent=data.name;
 document.title=data.name+' · Moect';
 $('#meta').textContent='导出于 '+data.exported_at.replace('T',' ');
 $('#notice').textContent=data.notice;

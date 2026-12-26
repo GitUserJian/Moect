@@ -1,6 +1,7 @@
 """The preview and attachment lookup must agree on forward boundaries."""
 import unittest
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
 
 from wx4.forward import build_forward
 from wx4.reader import Wx4Data
@@ -31,6 +32,20 @@ class ForwardStructureTests(unittest.TestCase):
                 self.assertEqual(inner['_forward_cache']['index'], '0_0')
                 self.assertEqual(outer['_forward_cache']['index'], '1')
                 self.assertEqual(outer['extra']['filename'], 'outer.pdf')
+
+    def test_embedded_appmsg_supplies_the_nested_record(self):
+        app = ('<appmsg><type>19</type><recorditem><recordinfo><datalist>'
+               '<dataitem datatype="8"><datatitle>leaf.pdf</datatitle></dataitem>'
+               '</datalist></recordinfo></recorditem></appmsg>')
+        direct = '<recorditem><datalist><dataitem datatype="8"><datatitle>direct.pdf</datatitle></dataitem></datalist></recorditem>'
+        for record, name in (('', 'leaf.pdf'), ('<recorditem/>', 'leaf.pdf'), (direct, 'direct.pdf')):
+            with self.subTest(name=name):
+                group, outer = self.parse(f'<datalist><dataitem datatype="17"><datadesc>{escape(app)}</datadesc>'
+                                          f'{record}</dataitem><dataitem datatype="1"><datadesc>outer</datadesc></dataitem></datalist>')
+                leaf, = group['forward']['messages']
+                self.assertEqual(leaf['extra']['filename'], name)
+                self.assertEqual(leaf['_forward_cache']['index'], '0_0')
+                self.assertEqual(outer['_forward_cache']['index'], '1')
 
     def test_mixed_record_wrappers_do_not_skip_the_middle_record(self):
         digest = 'A1'*16

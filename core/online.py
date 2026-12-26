@@ -193,12 +193,13 @@ class OnlineChannel:
         return self.status(True)
 
     def image(self,payload):
-        url=payload.get('url');expected=None
+        url=payload.get('url')
         if not isinstance(url,str):return {'url':''}
         with self.lock:
             for notice in self._active_notices():
-                if url in notice.get('assets',{}):expected=notice['assets'][url];break
-        if not expected or payload.get('digest',expected)!=expected:return {'url':''}
+                expected=notice.get('assets',{}).get(url)
+                if expected and payload.get('digest',expected)==expected:break
+            else:return {'url':''}
         target=self.root/'images'/expected
         limit=5*1024*1024
         try:

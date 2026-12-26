@@ -91,7 +91,7 @@ function AnnualNavButton({className,children,...button}:Pick<HTMLMotionProps<'bu
 export function App(){
   useWindowEdges()
   const [state,setState]=useState<any>(null),[tab,setTab]=useState('overview'),[sidebar,setSidebar]=useState(true)
-  const [visible,overviewLoaded]=useStartupScreen()
+  const {visible,overviewLoaded,startupFailed,retryStartup}=useStartupScreen()
   const onboarding=useAssetTutorial('app',visible),demoReturnTab=useRef('overview')
   const [assetOverlayOpen,setAssetOverlayOpen]=useState(false)
   const [mcpTutorialOpen,setMcpTutorialOpen]=useState(false)
@@ -213,6 +213,7 @@ export function App(){
     }catch(error){if(epoch===libraryEpoch.current)report(error)}finally{refreshing.current=false}
   },[load,update])
   useEffect(()=>{
+    if(startupFailed)return
     let stopped=false
     ready.then(async()=>{
       try{
@@ -231,10 +232,14 @@ export function App(){
         if(stopped||epoch!==libraryEpoch.current)return
         if(result.job){connectJob.current=result.job;autoConnect.current=true;quietConnect.current=false;toast.info('正在自动重新连接并整理微信');if(window.__ready)void refresh()}
         else if(result.notice)toast.warning('微信尚未连接',{description:result.notice})
-      }catch(error){if(!stopped)report(error)}
+      }catch(error){
+        if(stopped)return
+        if(!stateRef.current)overviewLoaded(false)
+        else report(error)
+      }
     })
     return()=>{stopped=true}
-  },[overviewLoaded,load,update,refresh])
+  },[startupFailed,overviewLoaded,load,update,refresh])
   const showProgress=(tab==='tasks'||tab==='overview')&&state?.tasks.some((t:any)=>t.kind==='export'&&active(t.status))
   useEffect(()=>{
     const timer=window.setInterval(()=>{if(window.__ready)void refresh()},showProgress?TASK_PROGRESS_MS:1200)
@@ -406,6 +411,10 @@ export function App(){
   useEffect(()=>{if(tab==='annual'&&!annual)setTab('overview')},[tab,annual])
   // Test hooks exercise this same page and bridge, using only fictional records.
   window.__wce={setTab,demo,chooseItems,closePreview:()=>setPreviewOpen(false),showPreview,sessions,state}
+  if(startupFailed)return <div className="h-screen flex flex-col bg-background">
+    <div className="flex h-12 items-center px-4"><WindowDragRegion/><WindowControls/></div>
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 pb-12"><p role="alert">暂时无法加载 Moect，请重试。</p><Button onClick={retryStartup}>重试</Button></div>
+  </div>
   if(!state)return <div className="h-screen grid place-items-center bg-background"><Loader size={24}/></div>
   const tutorialOpen=onboarding.open||assetOverlayOpen||mcpTutorialOpen
   const tasks=state.tasks,exports=tasks.filter((t:any)=>t.kind==='export'),stats={total:exports.length,running:exports.filter((t:any)=>active(t.status)).length,completed:exports.filter((t:any)=>t.status==='completed').length}

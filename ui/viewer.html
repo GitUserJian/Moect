@@ -12,6 +12,13 @@ __ARCHIVE_SHELL_CSS__
 .forward-card{min-width:min(220px,100%)}.emoji{max-width:min(160px,100%)}.quote .attachment{max-width:min(200px,100%)}
 @media(max-width:600px){.forward-card{min-width:min(170px,100%)}}
 
+@media screen{
+  .has-sidebar{--archive-width:704px}
+  .has-sidebar body>#messages:not(:empty){
+    padding:2px 24px;border:var(--panel-edge);border-radius:var(--panel-radius);
+    background:color-mix(in srgb,var(--card) 36%,var(--background))
+  }
+}
 __ARCHIVE_GLASS__
 </style>
 <header class="archive-glass-bar"><div id="header-panel"><div class="header-clip"><div id="header-content"><h1 id="title"></h1><div id="meta"></div><div class="filters"><label class="search">搜索消息或发送者<input id="search" type="search" placeholder="搜索这份归档"></label><moect-date-range id="date-range"></moect-date-range><input id="start" type="hidden"><input id="end" type="hidden"><button id="go">筛选</button><button id="reset">显示全部</button><button id="print">打印 / 保存 PDF</button></div><div id="selection" aria-live="polite"></div></div></div></div></header><main id="messages"></main><div id="notice" role="status"></div><footer id="archive-pagination" class="archive-glass-bar"></footer>
@@ -29,13 +36,13 @@ const size=80,$=s=>document.querySelector(s),chunkCache=new Map();
 const unfiltered={q:'',start:null,end:null,labels:[]},localPath=MoectMedia.localPath;
 const pager=MoectArchive.mountPager({pageSize:size,label:'聊天记录分页',onPage:goPage});
 const partialLabel=manifest.partial?'部分记录（来源数据不完整） · ':'';
-$('#title').textContent=manifest.name;document.title=partialLabel+manifest.name+' · 聊天记录';
-$('#meta').textContent=partialLabel+(manifest.demo?'演示数据 · ':'')+manifest.count+' 条消息 · '+manifest.exported_at+' · Moect';
-MoectArchive.mountHeader();
+document.title=partialLabel+manifest.name+' · 聊天记录';
+MoectArchive.metadata(partialLabel+(manifest.demo?'演示数据 · ':'')+manifest.count+' 条消息',manifest.exported_at);
+MoectArchive.mountHeader(manifest.name);
 if(manifest.notice){const note=document.createElement('p');note.className='archive-note';note.textContent=manifest.notice;$('#header-content').append(note)}
 if(manifest.downloads){const box=document.createElement('div');box.className='downloads';for(const [key,label] of [['json','导出 JSON'],['txt','导出文本']]){const a=anchor(box,manifest.downloads[key],label,true);if(a){a.className='download';a.download=manifest.name+'.'+key}}$('#header-content').append(box)}
 const summary=manifest.resource_summary||{};
-if(Object.keys(summary).length){const el=document.createElement('div');el.className='resource-summary';el.textContent=`已保存 ${summary.available||0} 个资源 · 按设置跳过 ${summary.skipped||0} 项 · 缺失 ${summary.missing||0} · 未解密 ${summary.encrypted||0} · 不支持 ${summary.unsupported||0} · 校验失败 ${summary.corrupt||0}`;
+if(Object.keys(summary).length){const el=document.createElement('div');el.className='resource-summary';MoectArchive.resourceSummary(el,summary);
  const reports=manifest.reports||[['','resource-report.jsonl']];
  const target=reports.length>1?element('details'):el;
  if(target!==el){target.append(element('summary','','资源明细'));el.append(target)}

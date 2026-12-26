@@ -95,7 +95,7 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
             # Detach this level before descendant lookups can borrow the child's fields.
             nested=record_element(item)
             if nested is not None:
-                nested_xml=nested.text if nested.text and nested.text.strip() else ET.tostring(nested,encoding='unicode')
+                nested_xml=ET.tostring(nested,encoding='unicode') if len(nested) else (nested.text or '').strip()
                 nested.clear()
         content=_txt(item,'datadesc') or ''
         name=_txt(item,'sourcename') or _txt(item,'displayname') or '转发消息'
@@ -149,10 +149,9 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
             if nested_xml is not None:child['_forward_xml']=nested_xml
             child['extra']['title']=heading or content or '转发的聊天记录'
             child['text']='[聊天记录] '+child['extra']['title']
-            child['forward']=build_forward(data,child,limit,depth+1,budget)
         elif kind=='other':child['text']=content or heading or '[暂不支持的转发消息类型]'
         # Some record variants embed the original appmsg, including replies.
-        if kind!='text' and content.lstrip().startswith(('<msg','<appmsg')) and '<appmsg' in content:
+        if not nested_xml and kind!='text' and content.lstrip().startswith(('<msg','<appmsg')) and '<appmsg' in content:
             child['content']=content
             appmsg=_xml(content)
             child.update(data._describe_appmsg(child,{'text':content,'extra':{}},appmsg))
@@ -161,8 +160,9 @@ def build_forward(data,parent,limit=5000,depth=0,budget=None):
                 child['_media'].setdefault(key,[])
                 for value in values:
                     if value not in child['_media'][key]:child['_media'][key].append(value)
-            if child.get('_forward_xml') and not child.get('forward'):
-                child['forward']=build_forward(data,child,limit,depth+1,budget)
+        # An embedded appmsg may supply the record payload. Parse each level only once.
+        if child['kind']=='chatrecord':
+            child['forward']=build_forward(data,child,limit,depth+1,budget)
         result['messages'].append(child)
     result['count']=len(result['messages'])
     if result['truncated']:result['notice']='消息数超过本次处理上限，已保留可读取内容。'

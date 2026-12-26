@@ -56,13 +56,19 @@
       for (const button of this.shadowRoot.querySelectorAll('button')) button.type = 'button';
       const dialog = this.q('dialog'), trigger = this.q('.trigger');
       this.updateTrigger();
+      const position = () => {
+        const r = trigger.getBoundingClientRect();
+        dialog.style.left = Math.max(12, Math.min(r.left, innerWidth - dialog.offsetWidth - 12)) + 'px';
+        dialog.style.top = Math.max(12, Math.min(r.bottom + 8, innerHeight - dialog.offsetHeight - 12)) + 'px';
+      };
+      // The archive may move its controls between the header and sidebar on resize.
+      const reposition = () => requestAnimationFrame(position);
       trigger.onclick = () => {
         const s = this.getAttribute('start') || '', e = this.getAttribute('end') || '';
         this.s = s; this.e = e; this.stage = 0; this.month = valid(s) ? new Date(s + 'Z') : today(); this.fill();
         dialog.showModal(); trigger.setAttribute('aria-expanded', 'true'); this.modal(true);
-        const r = trigger.getBoundingClientRect();
-        dialog.style.left = Math.max(12, Math.min(r.left, innerWidth - dialog.offsetWidth - 12)) + 'px';
-        dialog.style.top = Math.max(12, Math.min(r.bottom + 8, innerHeight - dialog.offsetHeight - 12)) + 'px';
+        position();
+        window.addEventListener('resize', reposition);
       };
       this.q('.prev').onclick = () => { this.closeMenu(); this.month = calendar(this.month.getUTCFullYear(), this.month.getUTCMonth() - 1); this.fill(); };
       this.q('.next').onclick = () => { this.closeMenu(); this.month = calendar(this.month.getUTCFullYear(), this.month.getUTCMonth() + 1); this.fill(); };
@@ -72,7 +78,10 @@
       this.q('.cancel').onclick = () => dialog.close();
       this.q('.clear').onclick = () => this.commit('', '');
       this.q('.apply').onclick = () => { if (this.valid()) this.commit(this.s, this.e); };
-      dialog.addEventListener('close', () => { trigger.setAttribute('aria-expanded', 'false'); this.closeMenu(); this.modal(false); });
+      dialog.addEventListener('close', () => {
+        window.removeEventListener('resize', reposition);
+        trigger.setAttribute('aria-expanded', 'false'); this.closeMenu(); this.modal(false);
+      });
       dialog.addEventListener('cancel', event => { if (this.menu) { event.preventDefault(); this.closeMenu(true); } });
       dialog.addEventListener('keydown', event => {
         if (event.key !== 'Escape') return;

@@ -31,17 +31,24 @@ class StartupTutorialUiTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.browser.close();cls.playwright.stop();cls.server.shutdown();cls.server.server_close();cls.thread.join()
 
-    def page(self,seen=False,saved_account=True,online=None,images=None,read_remaining=0,assets_seen=True,reduced_motion='reduce',app_tutorial_delay=0,hold_startup=False):
+    def page(self,seen=False,saved_account=True,online=None,images=None,read_remaining=0,assets_seen=True,reduced_motion='reduce',app_tutorial_delay=0,hold_startup=False,startup_fault=None):
         context=self.browser.new_context(viewport={'width':1080,'height':800},reduced_motion=reduced_motion)
         self.addCleanup(context.close)
         page=context.new_page()
-        fixture={'seen':seen,'saved_account':saved_account,'online':online,'images':images or {},'read_remaining':read_remaining,'assets_seen':assets_seen,'app_tutorial_delay':app_tutorial_delay,'hold_startup':hold_startup}
+        fixture={'seen':seen,'saved_account':saved_account,'online':online,'images':images or {},'read_remaining':read_remaining,'assets_seen':assets_seen,'app_tutorial_delay':app_tutorial_delay,'hold_startup':hold_startup,'startup_fault':startup_fault}
         if hold_startup and reduced_motion=='no-preference':
             from core.startup_cards import card_images, startup_payload
             fixture['startup']=startup_payload(card_images(ROOT/'ui-qce',palette('light','violet')))
         page.add_init_script('window.__fixture='+json.dumps(fixture)+r''';
           window.__calls=[];
-          window.__imageCalls=[];window.__cachedOnly=[];
+          if(window.__fixture.startup_fault==='animation'){
+            const animate=Element.prototype.animate;
+            Element.prototype.animate=function(...args){
+              if(this.closest('#startup'))throw new TypeError('Unsupported animation');
+              return animate.apply(this,args);
+            };
+          }
+          window.__imageCalls=[];window.__cachedOnly=[];window.__imageDigests=[];
           new MutationObserver((changes,observer)=>{
             if(document.querySelector('body>img[inert]')){window.__coverPainted=true;observer.disconnect()}
           }).observe(document,{childList:true,subtree:true});
@@ -50,6 +57,10 @@ class StartupTutorialUiTests(unittest.TestCase):
             library:window.__fixture.saved_account?{name:'Synthetic saved account',profile:{},live:true,demo:false}:null};
           window.pywebview={api:{invoke:async(action,payload={})=>{
             window.__calls.push(action);
+            if(action==='state'&&window.__fixture.startup_fault==='state'){
+              delete window.__fixture.startup_fault;
+              return {error:'Synthetic state unavailable'};
+            }
             if(action==='window_startup')return {result:window.__fixture.startup};
             if(window.__fixture.hold_startup){
               if(action==='online_check'||action==='startup_reconnect')return new Promise(()=>{});
@@ -75,7 +86,7 @@ class StartupTutorialUiTests(unittest.TestCase):
             else if(action==='online_status'||action==='online_check')result=online;
             else if(action==='notice_focus')result={remaining:window.__fixture.read_remaining};
             else if(action==='online_image'){
-              window.__imageCalls.push(payload.url);window.__cachedOnly.push(!!payload.cached_only);
+              window.__imageDigests.push(payload.digest);window.__imageCalls.push(payload.url);window.__cachedOnly.push(!!payload.cached_only);
               await new Promise(resolve=>setTimeout(resolve,70));
               result={url:window.__fixture.images[payload.url]||''};
             }
@@ -98,6 +109,30 @@ class StartupTutorialUiTests(unittest.TestCase):
         next_button=page.locator('.onboarding-next');next_button.click()
         page.wait_for_function("()=>document.querySelector('.onboarding-kicker')?.textContent.includes('02 / 导出聊天')")
         self.assertEqual(page.locator('[data-qce-toaster]').count(),0)
+
+    def test_startup_retries_a_failed_state_without_marking_the_tutorial_seen(self):
+        page=self.page(hold_startup=True,reduced_motion='no-preference',startup_fault='state')
+        retry=page.get_by_role('button',name='重试',exact=True)
+        expect(retry).to_be_visible()
+        page.wait_for_function('()=>!!window.__dismissCover',timeout=3500)
+        self.assertFalse(page.evaluate("window.__calls.includes('tutorial_seen')||window.__calls.includes('startup_reconnect')"))
+        self.assertFalse(page.locator('#root').evaluate('root=>root.inert'))
+        page.evaluate('window.__dismissCover()')
+        retry.click()
+        page.wait_for_function("()=>window.__calls.filter(c=>c==='window_ready').length===2",timeout=4500)
+        page.evaluate('window.__dismissCover()')
+        expect(page.locator('.app-onboarding')).to_be_visible()
+        self.assertEqual(page.evaluate("window.__calls.filter(c=>c==='state').length"),2)
+        self.assertFalse(page.evaluate("window.__calls.includes('startup_reconnect')"))
+
+    def test_unsupported_startup_animation_still_opens_the_overview(self):
+        page=self.page(seen=True,hold_startup=True,reduced_motion='no-preference',startup_fault='animation')
+        page.wait_for_function('()=>!!window.__dismissCover',timeout=4500)
+        page.evaluate('window.__dismissCover()')
+        page.wait_for_function('()=>window.__ready===true',timeout=3500)
+        expect(page.locator('#nav-overview')).to_be_visible()
+        self.assertFalse(page.locator('#root').evaluate('root=>root.inert'))
+        self.assertEqual(page.locator('#startup').count(),0)
 
     def test_startup_unfolds_the_live_panel_without_resizing_the_document(self):
         page=self.page(seen=True,hold_startup=True,reduced_motion='no-preference')
@@ -484,6 +519,39 @@ class StartupTutorialUiTests(unittest.TestCase):
                         self.assertTrue(metrics['contained']);self.assertTrue(metrics['insideWindow'])
                         self.assertFalse(metrics['overlap'])
                         a,b,c=metrics['centers'];self.assertAlmostEqual(b-a,c-b,delta=1)
+
+    def test_empty_notice_dialog_selects_first_notice_when_refresh_finishes(self):
+        page=self.page(seen=True,saved_account=False,online=self.online(notices=False))
+        page.locator('.online-notice-shortcut').click()
+        dialog=page.locator('.notice-dialog')
+        expect(dialog.locator('.online-empty')).to_be_visible()
+        page.evaluate('online=>Object.assign(window.__fixture.online,online)',self.online(notices=True))
+        dialog.get_by_role('button',name='刷新',exact=True).click()
+        expect(dialog.locator('article h2')).to_have_text('Synthetic announcement')
+        page.wait_for_function("()=>window.__calls.includes('notice_focus')")
+        self.assertEqual(page.get_by_role('dialog').count(),1)
+
+    def test_notice_images_with_one_url_follow_selected_digest_and_refresh(self):
+        online=self.online(notices=True)
+        source='https://updates.example.invalid/reused.png'
+        first=online['announcements'][0]
+        first.update(body='![cover]('+source+')',assets={source:'a'*64})
+        online['announcements'].append(dict(first,id='other',title='Other notice',assets={source:'b'*64}))
+        online['unread_count']=2
+        image='data:image/png;base64,'+base64.b64encode(PNG).decode('ascii')
+        page=self.page(seen=True,saved_account=False,online=online,images={source:image})
+        dialog=page.locator('.notice-dialog')
+        picture=dialog.locator('article img')
+        expect(picture).to_be_visible()
+        dialog.locator('nav').get_by_text('Other notice',exact=True).click()
+        expect(dialog.locator('article h2')).to_have_text('Other notice')
+        expect(picture).to_be_visible()
+        self.assertEqual(page.evaluate('window.__imageDigests'),['a'*64,'b'*64])
+        page.evaluate('url=>window.__fixture.online.announcements[1].assets[url]="c".repeat(64)',source)
+        dialog.get_by_role('button',name='刷新',exact=True).click()
+        page.wait_for_function("()=>window.__imageDigests.length===3",timeout=3000)
+        expect(picture).to_be_visible()
+        self.assertEqual(page.evaluate('window.__imageDigests'),['a'*64,'b'*64,'c'*64])
 
     def test_first_notice_uses_only_cached_cover_before_click_and_reuses_it(self):
         online=self.online(notices=True)

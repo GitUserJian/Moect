@@ -111,9 +111,16 @@ async function openOverview(){
 }
 
 export function useStartupScreen(){
-  const [phase,setPhase]=useState<'loading'|'painting'|'visible'>('loading')
-  const overviewLoaded=useCallback(()=>setPhase('painting'),[])
+  const [phase,setPhase]=useState<'loading'|'painting'|'visible'|'failed'>('loading')
+  const overviewLoaded=useCallback((ok=true)=>setPhase(ok?'painting':'failed'),[])
   useEffect(()=>{
+    if(phase==='failed'){
+      // Keep the retry button accessible without starting onboarding or background polling.
+      window.clearTimeout(watchdog)
+      clearSplash()
+      void call('window_ready').catch(()=>{})
+      return
+    }
     if(phase!=='painting')return
     let cancelled=false,timer=0,observer:PerformanceObserver|undefined
     const paint=new Promise<void>(resolve=>{
@@ -137,15 +144,16 @@ export function useStartupScreen(){
     })
     // Minimized WebViews may suspend requestAnimationFrame.
     const timeout=new Promise<false>(resolve=>{timer=window.setTimeout(()=>resolve(false),5000)})
-    void Promise.race([rendered,timeout]).then(async prepared=>{
+    // Unsupported animation features must never block the native handoff.
+    void Promise.race([rendered.catch(()=>false),timeout]).then(async prepared=>{
       if(cancelled)return
-      window.clearTimeout(timer)
       observer?.disconnect()
       try{
         // The native host acknowledges only after painting a completely filled track.
-        await call('window_ready')
-        if(prepared&&!cancelled)await openOverview()
+        const ready=await Promise.race([call('window_ready'),timeout])
+        if(ready!==false&&prepared&&!cancelled)await openOverview()
       }finally{
+        window.clearTimeout(timer)
         window.clearTimeout(watchdog)
         clearSplash()
         if(!cancelled){
@@ -156,5 +164,5 @@ export function useStartupScreen(){
     }).catch(()=>{})
     return()=>{cancelled=true;observer?.disconnect();window.clearTimeout(timer)}
   },[phase])
-  return [phase==='visible',overviewLoaded] as const
+  return {visible:phase==='visible',overviewLoaded,startupFailed:phase==='failed',retryStartup:()=>setPhase('loading')}
 }

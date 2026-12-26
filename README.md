@@ -24,15 +24,14 @@ QQ ②群　**1141395094**
 [![系统](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-8771cf?labelColor=282333&style=flat-square)](docs/usage.md)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-8771cf?labelColor=282333&style=flat-square)](LICENSE)
 
-## 2.1.0 更新
+## 2.1.1 更新
 
-- 新增「插件」页，支持在线安装、本地导入、更新和卸载插件。
-- 会话和收藏都能导出语音转写了。安装并启用「语音转文字」后，可选「语音和文字」或「仅文字」。转写在本机完成，无需独立显卡，语音多时导出会慢一些。
-- 新增「个人与双人年报」。在「插件」里打开开关，就能按年份回看聊天记录，导出离线 HTML 或保存 PNG 海报。年报已内置，默认关闭。
-- 朋友圈教程补充了慢速浏览缓存高清图的方法。刷新资源快照后，点任务记录旁的问号，展开「按月查看图片」，就能看到每个月有多少高清图、缩略图和缺失图片。
-- 优化了启动速度、新手教程和部分选择按钮的动画。
+- 导出的 HTML 支持宽屏侧栏。搜索、筛选、翻页都放在左边，能一键收起。窗口变窄时自动切回顶栏和底栏，年报布局不变。
+- 改进了多层合并转发的导出，修复部分明细为空、同名附件漏导的问题。上次没下载好的附件，等本地有了完整文件，可以点「增量」补导。
+- 新增加载页，跟随亮暗模式和主题色。首页准备好后平滑展开，新手教程和公告依次显示，首次加载失败可以直接重试。
+- 优化首次打开公告的动画，修复刷新后仍显示「暂无公告」、切换公告时偶尔显示旧图的问题。
 
-[查看完整更新说明](docs/release-2.1.0.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
+[查看完整更新说明](docs/release-2.1.1.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
 
 ## 特性
 

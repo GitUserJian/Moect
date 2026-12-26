@@ -12,7 +12,7 @@ import {call} from './native'
 import './online.css'
 
 type Cover={source:string;digest:string;image:React.RefObject<string|null>}
-const NoticeCover=createContext<Cover|null>(null)
+const NoticeImages=createContext<{cover:Cover|null;assets?:Record<string,string>}>({cover:null})
 
 // Keep one signed picture for the default notice, invalidated by URL or digest.
 function useNoticeCover(first:any){
@@ -44,15 +44,21 @@ function useNoticeCover(first:any){
 }
 
 function OnlineImage({src,alt}:{src?:string;alt?:string}){
-  const cover=useContext(NoticeCover)
-  const slot=cover?.source===src?cover?.image:null
+  const {cover,assets}=useContext(NoticeImages)
+  const digest=src?assets?.[src]:undefined
+  const slot=cover&&cover.source===src&&cover.digest===digest?cover.image:null
+  // Different notices can reuse a URL. Reset only the picture whose signed content changed.
+  return <Picture key={digest} src={src} alt={alt} digest={digest} slot={slot}/>
+}
+
+function Picture({src,alt,digest,slot}:{src?:string;alt?:string;digest?:string;slot:Cover['image']|null}){
   const [image,setImage]=useState(()=>slot?.current||'')
   const placeholder=useRef<HTMLSpanElement>(null)
   useEffect(()=>{
     if(!src||image)return
     let cancelled=false
     const dialog=placeholder.current?.closest('.notice-dialog')
-    void call('online_image',{url:src}).then(async({url})=>{
+    void call('online_image',digest?{url:src,digest}:{url:src}).then(async({url})=>{
       if(cancelled||!url)return
       // Fetch immediately, but don't change the dialog's size mid-spring.
       const spring=dialog?.getAnimations().find(a=>a instanceof CSSTransition&&a.transitionProperty==='scale')
@@ -66,7 +72,7 @@ function OnlineImage({src,alt}:{src?:string;alt?:string}){
       setImage(url)
     }).catch(()=>{})
     return()=>{cancelled=true}
-  },[src,slot,image])
+  },[src,digest,slot,image])
   return image?<img src={image} alt={alt||'公告配图'}/>:<span ref={placeholder} className="online-image-placeholder">{alt||'图片暂未载入'}</span>
 }
 // Renderer identity must survive parent renders. Inline component functions
@@ -110,14 +116,19 @@ export function OnlineCenter({summary,blocked,sidebar}:{summary:any;blocked:bool
   const notices=data?.announcements||[],notice=notices.find((n:any)=>n.id===selected),release=data?.release,download=data?.download||summary?.download||{},unread=data?.unread_count??summary?.unread_count??0
   const first=notices.find((n:any)=>!n.read)||notices[0]
   const cover=useNoticeCover(first)
-  const activeCover=cover&&notice?.assets?.[cover.source]===cover.digest?cover:null
+  const pictures=useMemo(()=>({cover,assets:notice?.assets}),[cover,notice?.assets])
   const body=notice?.body??first?.body
   const published=notice?.published_at??first?.published_at
   const date=useMemo(()=>published?new Date(published).toLocaleString('zh-CN'):'',[published])
   const content=useOnlineMarkdown(body)
   const releaseNotes=useOnlineMarkdown(panel==='update'&&release?(release.notes||'本次更新带来体验改进与问题修复。'):undefined)
   const dismiss=()=>{if(mode==='notices')notices.forEach((n:any)=>shown.current.add(n.id));setMode(null)}
-  useEffect(()=>{if(mode==='notices'&&selected&&data?.initial_check_done&&!data?.checking&&!data?.error&&!notices.some((n:any)=>n.id===selected)){setMode(null);setSelected('')}},[mode,selected,data])
+  useEffect(()=>{
+    if(mode!=='notices')return
+    // The user may open the panel before the first status response arrives.
+    if(!selected&&first){setSelected(first.id);shown.current.add(first.id)}
+    else if(selected&&!notice&&data?.initial_check_done&&!data?.checking&&!data?.error){setMode(null);setSelected('')}
+  },[mode,selected,first,notice,data])
   useEffect(()=>{
     if(mode!=='notices'||!notice||notice.read){setRemaining(0);return}
     let stopped=false,available=2,started=0,isActive=false
@@ -146,7 +157,7 @@ export function OnlineCenter({summary,blocked,sidebar}:{summary:any;blocked:bool
   return <>{host&&createPortal(controls,host)}<Dialog open={mode!==null} onOpenChange={open=>{if(!open)dismiss()}}><DialogContent frosted triggerShape={triggerShape??automaticNoticeShape} className={panel==='notices'?'online-dialog notice-dialog':'online-dialog update-dialog'} aria-describedby="online-description">
     <header className="online-dialog-header"><span className="online-header-icon">{panel==='notices'?<Megaphone size={20}/>:<Download size={20}/>}</span><div><DialogTitle className="text-base font-semibold">{panel==='notices'?'Moect 公告':'软件更新'}</DialogTitle><p id="online-description">{panel==='notices'?'来自 Moect 的消息与使用提醒':'获取新功能和修复，保留你的本地归档'}</p></div><button type="button" aria-label="关闭" onClick={dismiss}><X size={17}/></button></header>
     {panel==='notices'?<>
-      <div className={'online-notices '+(notices.length>1?'multiple':'')}>{notices.length>1&&<nav aria-label="公告列表">{notices.map((n:any)=><button type="button" key={n.id} className={n.id===selected?'selected':''} onClick={()=>{setSelected(n.id);shown.current.add(n.id)}}><span>{!n.read&&<i/>}{n.title}</span><small>{new Date(n.published_at).toLocaleDateString('zh-CN')}</small></button>)}</nav>}<article>{notice?<><div className="online-notice-meta"><span>{notice.read?'已阅读':'未读公告'}</span><time>{date}</time></div><h2>{notice.title}</h2><NoticeCover.Provider key={activeCover?.digest} value={activeCover}>{content}</NoticeCover.Provider></>:<div className="online-empty"><Bell size={34}/><strong>{data?.configured?(data?.error?'暂时无法获取公告':'暂无公告'):'公告服务正在准备中'}</strong><p>{data?.error||'有新的消息时，会在这里通知你。'}</p></div>}</article></div>
+      <div className={'online-notices '+(notices.length>1?'multiple':'')}>{notices.length>1&&<nav aria-label="公告列表">{notices.map((n:any)=><button type="button" key={n.id} className={n.id===selected?'selected':''} onClick={()=>{setSelected(n.id);shown.current.add(n.id)}}><span>{!n.read&&<i/>}{n.title}</span><small>{new Date(n.published_at).toLocaleDateString('zh-CN')}</small></button>)}</nav>}<article>{notice?<><div className="online-notice-meta"><span>{notice.read?'已阅读':'未读公告'}</span><time>{date}</time></div><h2>{notice.title}</h2><NoticeImages.Provider value={pictures}>{content}</NoticeImages.Provider></>:<div className="online-empty"><Bell size={34}/><strong>{data?.configured?(data?.error?'暂时无法获取公告':'暂无公告'):'公告服务正在准备中'}</strong><p>{data?.error||'有新的消息时，会在这里通知你。'}</p></div>}</article></div>
       <footer className="online-dialog-footer"><span>{notice&&!notice.read?(remaining>0?'阅读两秒后可确认':'感谢阅读'):'已读记录仅保存在这台电脑'}</span><div><Button variant="ghost" className="rounded-full" onClick={check} disabled={data?.checking}><RefreshCw size={14} className={data?.checking?'animate-spin mr-1.5':'mr-1.5'}/>刷新</Button>{notice&&<Button className="rounded-full px-5" onClick={read} disabled={saving||(!notice.read&&remaining>0)}>{remaining>0&&!notice.read?`知道了（${Math.ceil(remaining)}秒）`:notice.read?'关闭':'知道了'}{remaining<=0&&<Check size={14} className="ml-1.5"/>}</Button>}</div></footer>
     </>:<>
       <div className="online-update-body">

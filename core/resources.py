@@ -466,7 +466,10 @@ class ResourceStore:
                 name = Path(str(value).replace(chr(92), '/')).name.casefold()
                 digest = digest_stem(os.path.splitext(name)[0])
                 if digest:keys.append(digest)
-                elif not msg.get('_forward_cache') and not re.fullmatch(r'[0-9_]+', name):keys.append(name)
+                elif name and not re.fullmatch(r'[0-9_]+', name):
+                    # A missing positional file can also use a named copy if verified on read.
+                    if not msg.get('_forward_cache') or (kind=='file' and msg.get('_forward_md5') and name==filename.casefold()):
+                        keys.append(name)
             values = keys
         if not values:return record_paths
         indexed = self._indexed_candidates(msg, values)
@@ -512,7 +515,8 @@ class ResourceStore:
                     # Legacy forwards without a record ID may still use msg/file.
                     # Never take a plain filename from another positional cache.
                     matches = [row for row in matches if not row[2] or 'rec' not in Path(row[1].casefold()).parts]
-                if len(matches)>1:
+                # Forwarded documents with a checksum are disambiguated during the copy.
+                if len(matches)>1 and not (forwarded and kind=='file' and msg.get('_forward_md5')):
                     scoped = [row for row in matches if row[2]]
                     if len(scoped)!=1:
                         msg['_media_ambiguous']=True
@@ -524,7 +528,9 @@ class ResourceStore:
                 if kind in ('image','emoji') and ext not in ('','.dat','.pic','.thumb','.jpg','.jpeg','.png','.gif','.webp','.bmp','.wxgf'):continue
                 if kind=='video' and ext not in ('.mp4','.mov','.m4v','.avi','.mkv','.webm'):continue
                 if kind=='file' and expected and ext!=expected:
-                    if forwarded or scope < 0 or ext in ('.jpg','.jpeg','.png','.gif','.webp','.bmp'):continue
+                    if forwarded:
+                        if p.name.casefold() != msg.get('_forward_md5'):continue
+                    elif scope < 0 or ext in ('.jpg','.jpeg','.png','.gif','.webp','.bmp'):continue
                 yield p
 
     def _record_candidates(self, msg):
@@ -565,6 +571,9 @@ class ResourceStore:
         self.cancel()
         identity_source = str(identity_source or source)
         ext=extension or Path(source).suffix
+        if not ext and document and Path(source).name.casefold() == document.get('_forward_md5'):
+            declared = Path(document.get('extra', {}).get('filename') or '').suffix.lower()
+            if declared not in INDEX_EXCLUSIONS and re.fullmatch(r'\.[a-z0-9]{1,10}', declared):ext=declared
         if self.media_folder == 'media':
             media_extension = ext.casefold()
             identity = hashlib.sha256('\0'.join((self.session, category, identity_source, media_extension)).encode()).hexdigest()[:32]

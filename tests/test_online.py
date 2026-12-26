@@ -94,6 +94,22 @@ class OnlineTests(unittest.TestCase):
         data=copy.deepcopy(self.feed);data['announcements'][0]['published_at']=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat();self.accept(data);self.assertEqual(self.online.status()['unread_count'],0)
         data=copy.deepcopy(self.feed);data['announcements'][0]['min_version']='99.0.0';self.accept(data);self.assertEqual(self.online.status()['unread_count'],0)
 
+    def test_distinct_notice_images_can_share_a_url(self):
+        url, digest = next(iter(self.feed['announcements'][0]['assets'].items()))
+        newer = dict(self.feed['announcements'][0], id='different-picture', assets={url:'0'*64})
+        self.feed['announcements'].insert(0, newer)
+        self.accept()
+        request = {'url':url, 'digest':digest}
+        with patch.object(self.online, '_bytes', return_value=PNG) as fetch:
+            image = self.online.image(request)
+            self.assertTrue(image['url'].startswith('data:image/png;base64,'))
+            self.assertEqual(self.online.image(dict(request, cached_only=True)), image)
+            self.assertEqual(self.online.image(dict(request, digest='f'*64)), {'url':''})
+            self.feed['announcements'].pop()
+            self.accept()
+            self.assertEqual(self.online.image(request), {'url':''})
+            fetch.assert_called_once()
+
     def test_cached_only_notice_picture_never_downloads_or_uses_stale_content(self):
         url, digest = next(iter(self.feed['announcements'][0]['assets'].items()))
         request = {'url':url, 'digest':digest, 'cached_only':True}

@@ -364,6 +364,67 @@ class OfflinePrintingTests(unittest.TestCase):
                 self.assertGreaterEqual(left_edges[0], 16)
                 self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
 
+    def test_sidebar_reuses_filters_and_pagination_across_breakpoints(self):
+        from playwright.sync_api import expect
+
+        with closing(Archive(fixture(self.root/'数据库', count=170))) as archive:
+            result = export_session(archive, archive.sessions()[0], {'format': 'html', 'quickExport': True},
+                                    self.root, ASSETS, lambda _: None, lambda: None)
+        page = self.page
+        page.set_viewport_size({'width': 1440, 'height': 860})
+        page.goto(Path(result['path']).as_uri())
+        sidebar = page.locator('body > header')
+        toggle = sidebar.locator('#toggle-header')
+        expect(sidebar.locator('#page')).to_have_text('第 3 / 3 页')
+        bounds = sidebar.bounding_box()
+        left, top, margin = page.locator('#messages').evaluate('''node => {
+            const box = node.getBoundingClientRect()
+            return [box.left, box.top + scrollY, document.documentElement.clientWidth - box.right]
+        }''')
+        self.assertAlmostEqual(bounds['y'], top, delta=1)
+        self.assertAlmostEqual(bounds['x'], margin, delta=1)
+        self.assertLess(bounds['x'] + bounds['width'], left)
+        self.assertAlmostEqual(sidebar.locator('#header-panel').bounding_box()['height'],
+                               sidebar.locator('#header-content').bounding_box()['height'], delta=1)
+        sidebar.locator('#prev').click()
+        expect(sidebar.locator('#page')).to_have_text('第 2 / 3 页')
+        sidebar.locator('#search').fill('message 169')
+        toggle.click()
+        expect(sidebar.locator('#archive-pagination')).to_be_hidden()
+        page.set_viewport_size({'width': 700, 'height': 360})
+        expect(page.locator('body > footer #page')).to_have_text('第 2 / 3 页')
+        expect(toggle).to_be_in_viewport()
+        expect(toggle).to_have_attribute('aria-label', '收起顶栏')
+        page.set_viewport_size({'width': 1440, 'height': 860})
+        expect(toggle).to_have_attribute('aria-label', '展开侧栏')
+        toggle.click()
+        expect(sidebar.locator('#search')).to_have_value('message 169')
+        sidebar.locator('#go').click()
+        expect(sidebar.locator('#page')).to_have_text('第 1 / 1 页')
+        self.assertEqual(self.errors, [])
+
+    def test_open_calendar_stays_interactive_when_switching_to_a_folded_layout(self):
+        from playwright.sync_api import expect
+
+        write_collection(self.root, ASSETS, dict(category='moments', name='合成朋友圈', items=[],
+                         owner={'name':'合成用户'}, exported_at='2026-12-27'))
+        page = self.page
+        for width, other in [(1440, 800), (800, 1440)]:
+            with self.subTest(width=width):
+                page.set_viewport_size({'width':width, 'height':860})
+                page.goto((self.root/'index.html').as_uri())
+                page.locator('#toggle-header').click()
+                page.set_viewport_size({'width':other, 'height':860})
+                picker = page.locator('moect-date-range')
+                picker.locator('[part="trigger"]').click()
+                expect(picker.locator('dialog')).to_be_visible()
+                page.set_viewport_size({'width':width, 'height':860})
+                expect(page.locator('#toggle-header')).to_have_attribute('aria-label', '收起侧栏' if width == 1440 else '收起顶栏')
+                picker.locator('dialog .cancel').click(timeout=3000)
+                expect(picker.locator('dialog')).to_be_hidden()
+                expect(page.locator('#go')).to_be_enabled()
+        self.assertEqual(self.errors, [])
+
     def test_chat_prints_all_matching_pages_and_restores_the_visible_page(self):
         archive = Archive(fixture(self.root/'数据库', count=170))
         self.addCleanup(archive.close)

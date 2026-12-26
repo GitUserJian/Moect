@@ -92,6 +92,27 @@ class ForwardResourceTests(unittest.TestCase):
                 _, available = self.exported_record(self.export(includeAvatars=False))
                 self.assertEqual(available, [('main', PDF)])
 
+    def test_named_copy_outside_record_requires_verified_content(self):
+        self.document()
+        # Separate monthly directories can contain distinct files with the same name and size.
+        other = self.account/'msg/file/2025-01/report.pdf'
+        copy = self.account/'msg/file/2025-02/report.pdf'
+        for path in (other, copy):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'x'*len(PDF))
+        job = self.export(includeAvatars=False)
+        self.assertEqual(self.exported_record(job)[1], [])
+        self.assertEqual(self.preview(job)['repaired'], 0)
+        copy.write_bytes(PDF)
+        preview = self.preview(job)
+        self.assertEqual(preview['repaired'], 1)
+        self.assertEqual(self.exported_record(self.start(preview))[1], [('main', PDF)])
+
+    def test_positional_document_without_digest_never_uses_a_named_copy(self):
+        self.record_folder('<dataitem datatype="8"><datatitle>report.pdf</datatitle></dataitem>')
+        (self.account/'msg/file/report.pdf').write_bytes(PDF)
+        self.assertEqual(self.exported_record(self.export(includeAvatars=False))[1], [])
+
     def test_empty_file_stays_repairable_until_download_finishes(self):
         file = self.document()
         file.touch()
@@ -106,6 +127,17 @@ class ForwardResourceTests(unittest.TestCase):
         row, available = self.exported_record(self.start(preview))
         self.assertFalse(gap(row))
         self.assertEqual(available, [('main', PDF)])
+
+    def test_bare_digest_file_is_verified_and_keeps_declared_extension(self):
+        self.document()
+        source = self.images.parent/DIGEST
+        source.write_bytes(b'x'*len(PDF))
+        job = self.export(includeAvatars=False)
+        self.assertEqual(self.exported_record(job)[1], [])
+        source.write_bytes(PDF)
+        row, available = self.exported_record(self.start(self.preview(job)))
+        self.assertEqual(available, [('main', PDF)])
+        self.assertTrue(row['resources'][0]['path'].endswith('.pdf'))
 
     def test_digest_in_another_chat_does_not_match_a_backup(self):
         self.document()
