@@ -9,18 +9,21 @@
 body,h1,h2,p{margin:0}
 body{font:28px Harmony,sans-serif;-webkit-font-smoothing:antialiased}
 section{position:relative;isolation:isolate;overflow:hidden;border-radius:32px}
-#banner{width:1800px;height:600px;background:#171b38 url(dusk.webp) center/cover no-repeat;color:white;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:0 126px}
-h1{font:700 128px/1.1 "Segoe UI";letter-spacing:-5px;display:flex;align-items:center;gap:28px}
-h1 img{width:124px;filter:drop-shadow(0 12px 24px #15133973);margin-left:-3px;transform:translateY(6px)}
-#banner p{margin:28px 0 0 5px;font-size:50px;letter-spacing:2px;font-weight:500}
-.platforms{display:flex;align-items:center;gap:25px;margin:65px 0 0 6px;color:#d5d8fa;font:500 28px "Segoe UI";letter-spacing:.7px}
-.platforms b{background:#acaad5;width:5px;aspect-ratio:1;border-radius:100%}
-#banner.social{border-radius:0;width:1200px;height:630px;padding-left:64px;background-position:68% 50%}
+#banner{width:1800px;height:520px;padding-left:146px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:#f1efff;color:#221c42}
+#banner svg{position:absolute;inset:0;z-index:-1}
+h1{font:700 178px/1.04 "Segoe UI";letter-spacing:-7px;margin-left:-5px}
+h1 img{display:none}
+#banner p{margin:24px 0 0 4px;font-size:48px;line-height:1.4;letter-spacing:7px;font-weight:500;color:#453c68}
+.platforms{display:flex;align-items:center;gap:34px;margin:40px 0 0 6px;color:#676284;font:500 32px "Segoe UI";letter-spacing:1.4px}
+.platforms b{background:currentColor;width:5px;aspect-ratio:1;border-radius:100%}
+#banner.social{border-radius:0;width:1200px;height:630px;padding-left:64px;background:#171b38 url(dusk.webp) 68% 50%/cover no-repeat;color:white}
+#banner.social svg{display:none}
 #banner.social::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#101534cc,transparent 78%);z-index:-1}
-.social h1{font-size:104px;letter-spacing:-5px;gap:20px}
-.social h1 img{width:97px}
-#banner.social p{font-size:39px}
-.social .platforms{margin-top:54px;font-size:22px}
+.social h1{font:700 104px/1.1 "Segoe UI";margin:0;letter-spacing:-5px;display:flex;align-items:center;gap:20px}
+.social h1 img{display:block;width:97px;filter:drop-shadow(0 12px 24px #15133973);margin-left:-3px;transform:translateY(6px)}
+#banner.social p{margin:28px 0 0 5px;font-size:39px;line-height:normal;color:white;letter-spacing:2px}
+.social .platforms{margin-top:54px;font-size:22px;letter-spacing:.7px;gap:25px;color:#d5d8fa}
+.social .platforms b{background:#acaad5}
 .panel{width:1600px;height:708px;display:flex;align-items:center;justify-content:space-between;padding:0 78px;color:var(--ink)}
 #reader{--ink:#272343;--accent:#6047b2;--muted:#5a5876;background:radial-gradient(ellipse at 90% 95%,#b7abf7,transparent 54%),linear-gradient(108deg,#f5f4ff,#eae8ff 53%,#d8d7ff)}
 #album{--ink:#183c3f;--accent:#267573;--muted:#486666;flex-direction:row-reverse;background:radial-gradient(ellipse at 10% 90%,#93c9c4,transparent 57%),linear-gradient(125deg,#cbe5e5,#eff8f4)}
@@ -47,6 +50,24 @@ h2{font:500 62px/1.29 Harmony;letter-spacing:-1px;margin:36px 0 25px;-webkit-tex
 #reader .copy,#year .copy{padding-bottom:26px}
 </style>
 <section id="banner">
+  <svg width="1800" height="520" fill="none" aria-hidden="true">
+    <defs>
+      <pattern id="dots" width="9" height="9" patternUnits="userSpaceOnUse">
+        <circle cx="3" cy="3" r="2" fill="#e4e0ff"/>
+      </pattern>
+      <path id="reply" d="M134 0H552A134 134 0 0 1 686 134V258A134 134 0 0 1 552 392H531L564 484L441 392H134A134 134 0 0 1 0 258V134A134 134 0 0 1 134 0Z"/>
+    </defs>
+    <g transform="translate(1245 -97) rotate(12 300 200)">
+      <use href="#reply" fill="#b0a6f8"/>
+      <use href="#reply" fill="url(#dots)"/>
+    </g>
+    <g transform="translate(968 85) scale(.83) rotate(-9 300 180)" stroke-linecap="round">
+      <path fill="#6650cc" d="M134 0H552A134 134 0 0 1 686 134V234A134 134 0 0 1 552 368H225L118 445L142 368H134A134 134 0 0 1 0 234V134A134 134 0 0 1 134 0Z"/>
+      <path stroke="#fff" stroke-width="34" d="M137 141h266M137 223h174"/>
+      <circle cx="545" cy="187" r="83" fill="#40DFB5"/>
+      <path d="M545 145v84m-34-31 34 34 34-34" stroke="#143c3a" stroke-width="19" stroke-linejoin="round"/>
+    </g>
+  </svg>
   <h1><img src="../../ui/icon.svg">Moect</h1>
   <p>把日常，好好留下来</p>
   <div class="platforms">Windows<b></b>macOS<b></b>Linux</div>

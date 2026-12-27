@@ -1,4 +1,4 @@
-[![Moect · 把日常，好好留下来 · Windows、macOS 和 Linux](docs/images/banner.png?v=3087c8d095c3)](https://github.com/mofan6/Moect/releases/latest)
+[![Moect · 把日常，好好留下来 · Windows、macOS 和 Linux](docs/images/banner.png?v=f3f2d43e48e0)](https://github.com/mofan6/Moect/releases/latest)
 
 ### 重要公告
 
