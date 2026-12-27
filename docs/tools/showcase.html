@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Moect · 项目展示</title>
+<style>
+@font-face{font-family:Harmony;src:url(../../frontend/fonts/HarmonyOS_Sans_SC_Regular.ttf)}
+@font-face{font-family:Harmony;src:url(../../frontend/fonts/HarmonyOS_Sans_SC_Medium.ttf);font-weight:500}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{font:28px Harmony,sans-serif;-webkit-font-smoothing:antialiased}
+section{position:relative;isolation:isolate;overflow:hidden;border-radius:32px}
+#banner{width:1800px;height:600px;background:#171b38 url(dusk.webp) center/cover no-repeat;color:white;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:0 126px}
+h1{font:700 128px/1.1 "Segoe UI";letter-spacing:-5px;display:flex;align-items:center;gap:28px}
+h1 img{width:124px;filter:drop-shadow(0 12px 24px #15133973);margin-left:-3px;transform:translateY(6px)}
+#banner p{margin:28px 0 0 5px;font-size:50px;letter-spacing:2px;font-weight:500}
+.platforms{display:flex;align-items:center;gap:25px;margin:65px 0 0 6px;color:#d5d8fa;font:500 28px "Segoe UI";letter-spacing:.7px}
+.platforms b{background:#acaad5;width:5px;aspect-ratio:1;border-radius:100%}
+#banner.social{border-radius:0;width:1200px;height:630px;padding-left:64px;background-position:68% 50%}
+#banner.social::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#101534cc,transparent 78%);z-index:-1}
+.social h1{font-size:104px;letter-spacing:-5px;gap:20px}
+.social h1 img{width:97px}
+#banner.social p{font-size:39px}
+.social .platforms{margin-top:54px;font-size:22px}
+.panel{width:1600px;height:708px;display:flex;align-items:center;justify-content:space-between;padding:0 78px;color:var(--ink)}
+#reader{--ink:#272343;--accent:#6047b2;--muted:#5a5876;background:radial-gradient(ellipse at 90% 95%,#b7abf7,transparent 54%),linear-gradient(108deg,#f5f4ff,#eae8ff 53%,#d8d7ff)}
+#album{--ink:#183c3f;--accent:#267573;--muted:#486666;flex-direction:row-reverse;background:radial-gradient(ellipse at 10% 90%,#93c9c4,transparent 57%),linear-gradient(125deg,#cbe5e5,#eff8f4)}
+#year{--ink:#fff;--accent:#ffcc9f;--muted:#cecee9;background:radial-gradient(ellipse at 89% 110%,#ad6482,transparent 54%),radial-gradient(ellipse at 58% 120%,#4f468f,transparent 72%),linear-gradient(160deg,#161631,#28264c)}
+.copy{width:490px;flex:none;position:relative;z-index:1}
+.kicker{display:flex;align-items:center;gap:18px;font-size:27px;font-weight:500;color:var(--accent);letter-spacing:2.25px}
+.kicker svg{width:36px;height:36px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75}
+h2{font:500 62px/1.29 Harmony;letter-spacing:-1px;margin:36px 0 25px;-webkit-text-stroke:1.4px}
+.copy p{font-size:28px;color:var(--muted);line-height:1.72}
+.window{position:relative;padding:9px;background:#ffffff67;border:1.5px solid #ffffffd4;box-shadow:0 27px 56px -16px #46376746,0 5px 16px #321d5b0c;border-radius:29px}
+.window img{width:880px;height:550px;object-fit:cover;object-position:top;display:block;border-radius:20px}
+#album .window img{height:auto}
+#album .window{box-shadow:0 28px 55px -14px #123f4550}
+#year .window{background:#d7ceff24;border-color:#ffffff54;box-shadow:0 26px 64px -16px #141126b3}
+#album .copy{width:467px}
+.frames{height:123px;display:flex;gap:12px;margin-top:52px;align-items:center;padding-left:6px}
+.frames i{display:block;width:117px;aspect-ratio:1;box-shadow:0 9px 18px -6px #0f333346;border:6px solid white;background:url(weekend.webp) var(--position) / 304% 304%;border-radius:13px;transform:rotate(var(--angle))}
+.frames i:nth-child(1){--angle:-9deg;--position:0 0}
+.frames i:nth-child(2){--angle:4deg;--position:0 50%}
+.frames i:nth-child(3){--angle:12deg;--position:100% 50%}
+.orbit{position:absolute;z-index:-1;overflow:visible;bottom:0;left:0}
+#reader .orbit{color:#5749de}
+#year .orbit{color:#f9bcc6}
+#reader .copy,#year .copy{padding-bottom:26px}
+</style>
+<section id="banner">
+  <h1><img src="../../ui/icon.svg">Moect</h1>
+  <p>把日常，好好留下来</p>
+  <div class="platforms">Windows<b></b>macOS<b></b>Linux</div>
+</section>
+<section class="panel" id="reader">
+  <div class="copy">
+    <div class="kicker"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m4-11h4m-4 4h2"/></svg>离线阅读</div>
+    <h2>那段聊天，<br>随时翻出来看</h2>
+    <p>用浏览器打开导出的 HTML。<br>记得日期、名字或一句话，<br>就能找到当时的对话。</p>
+  </div>
+  <div class="window"><img src="../images/raw/viewer.png" alt="宽屏阅读器"></div>
+  <svg class="orbit" width="1600" height="240" viewBox="0 0 1600 240">
+    <path d="M-10 114Q140 290 365 144T485 120C620 353 980-118 1660 120" stroke="currentColor" stroke-opacity=".31" stroke-width="2.2" fill="none" stroke-dasharray="9 10"/>
+    <g transform="translate(495 95) rotate(-12)" fill="#7964cf"><path d="M0 15 60 0 20 23Z"/><path opacity=".63" d="M20 26 60 0 36 45Z"/><path d="m16 26 9 12-10 6Z"/></g>
+  </svg>
+</section>
+<section class="panel" id="album">
+  <div class="copy">
+    <div class="kicker"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m5 20 9-9 7 7"/></svg>朋友圈</div>
+    <h2>照片和评论，<br>放在一起看</h2>
+    <p>按好友和日期挑选动态，<br>连同本地已有的照片、视频<br>和互动一起保存。</p>
+    <div class="frames"><i></i><i></i><i></i></div>
+  </div>
+  <div class="window"><img src="../images/raw/moments.png" alt="朋友圈"></div>
+</section>
+<section class="panel" id="year">
+  <div class="copy">
+    <div class="kicker"><svg viewBox="0 0 24 24"><path d="M12 3c.9 6.4 2.9 8.1 9 9-6.2.9-8.1 3-9 9-.9-6.2-3-8.1-9-9 6.2-.9 8.1-3 9-9ZM19 3v4m-2-2h4"/></svg>个人与双人年报</div>
+    <h2>这一年，<br>和谁聊得最多？</h2>
+    <p>看看自己的聊天习惯，<br>也能和一位朋友回顾这一年。<br>年报可保存为海报或网页。</p>
+  </div>
+  <div class="window"><img src="../images/raw/annual.png" alt="个人年报"></div>
+  <svg class="orbit" width="1600" height="200" viewBox="0 0 1600 200" id="waves"></svg>
+</section>
+<script>
+const waves = document.querySelector("#waves");
+for (let i=0;i<26;i++) {
+  waves.insertAdjacentHTML("beforeend", `<path d="M-10 ${180-4*i}C180 ${50+7*i} 350 ${230-i} 543 ${83+i*5} S1220 ${430-7*i} 1630 ${-14+5*i}" stroke="currentColor" stroke-width="1.45" stroke-opacity=".25" fill="none"/>`);
+}
+</script>
+</html>

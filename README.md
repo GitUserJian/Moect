@@ -1,4 +1,4 @@
-[![Moect 会话、朋友圈与表情包，本地珍藏](docs/images/banner.png?v=5394f334b97e)](https://github.com/mofan6/Moect/releases/latest)
+[![Moect · 把日常，好好留下来 · Windows、macOS 和 Linux](docs/images/banner.png?v=3087c8d095c3)](https://github.com/mofan6/Moect/releases/latest)
 
 ### 重要公告
 
@@ -21,7 +21,7 @@ QQ ②群　**1141395094**
 
 [![最新版本](https://img.shields.io/github/v/release/mofan6/Moect?color=8771cf&labelColor=282333&style=flat-square)](https://github.com/mofan6/Moect/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/mofan6/Moect/total?color=8771cf&labelColor=282333&style=flat-square)](https://github.com/mofan6/Moect/releases)
-[![系统](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-8771cf?labelColor=282333&style=flat-square)](docs/usage.md)
+[![系统](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-64%20bit-8771cf?labelColor=282333&style=flat-square)](docs/usage.md)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-8771cf?labelColor=282333&style=flat-square)](LICENSE)
 
 ## 2.1.1 更新
@@ -35,11 +35,11 @@ QQ ②群　**1141395094**
 
 ## 特性
 
-![朋友圈与表情包：九宫格、互动与分类归档](docs/images/features-1.png?v=1.2.0)
+![用浏览器离线阅读，按日期、名字或消息内容查找对话](docs/images/features-1.png?v=3c2c27437b66)
 
-![可搜索、按时间筛选的离线聊天归档](docs/images/features-2.png)
+![朋友圈按好友和日期筛选，可一起保存本地的照片、视频和互动](docs/images/features-2.png?v=1c0409a0f3d4)
 
-![多种导出格式与本地处理](docs/images/features-3.png)
+![个人与双人年报，可保存为海报或离线网页](docs/images/features-3.png?v=020f6c2fc9ee)
 
 | 你想做的事 | Moect 的方式 |
 | --- | --- |
@@ -51,6 +51,8 @@ QQ ②群　**1141395094**
 | 找到某段记录 | 按发送者或正文搜索，按北京时间选择起止时间 |
 | 保留转发和引用 | 引用回复、可展开的合并转发、独立转发记录页 |
 | 整理和分析 | HTML、JSON、JSONL、TXT、CSV、Markdown、Excel、SQLite（可导入 Chatlog Web） |
+| 回顾这一年 | 在「插件」中开启内置年报，可查看个人或双人统计，保存为 HTML 或 PNG |
+| 语音转文字 | 安装并启用[可选插件](docs/plugins.md)后，导出会话或收藏时可在本机转写语音 |
 | 接入 Agent | 通过本地 MCP 刷新快照、检索和统计聊天记录，[接入指南](docs/mcp.md) |
 | 保存压缩归档 | 可选 ZIP 与 AES-256 加密，选择和密码可记忆 |
 | 管理缓存 | 自选缓存位置、查看占用，设置缓存上限并自动清理过期快照 |
@@ -75,7 +77,7 @@ QQ ②群　**1141395094**
 1. 下载 [Moect 一键安装包](https://github.com/mofan6/Moect/releases/latest)，双击后选择安装位置及是否创建桌面快捷方式，再点击“安装”。开始菜单入口会自动创建；缺少 WebView2 时会自动准备运行环境，此时需要联网。
 2. 打开并登录电脑微信，然后启动 Moect，点击“连接微信”。也可以打开已有解密备份，或先体验虚构的演示数据。
 3. 点击会话查看记录，选择导出格式、时间范围及可选的压缩加密设置，创建任务。
-4. 导出完成后，在任务页面打开文件。单个会话的 HTML 直接进入对话，批量导出的 HTML 从总目录选择会话。聊天页顶栏可收起或展开。
+4. 导出完成后，在任务页面打开文件。单个会话的 HTML 直接进入对话，批量导出的 HTML 从总目录选择会话。宽屏可收起左侧工具栏，窄屏可收起顶栏。
 
 完整保留导出文件夹里的 HTML、消息分片和资源目录，才能在离线电脑上继续查看媒体。
 
