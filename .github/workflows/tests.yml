@@ -19,6 +19,9 @@ jobs:
     name: 后端单元测试 · Python 3.11
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
       - name: 检出代码
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -37,8 +40,9 @@ jobs:
       - name: 运行后端单元测试
         shell: pwsh
         env:
-          PYTHONUTF8: '1'
-          PYTHONIOENCODING: utf-8
+          # 避免 GitHub 运行器 8.3 短路径（RUNNER~1）与长路径混用导致路径比较失败。
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           # 浏览器界面回归需要 Playwright 与桌面环境，另行验证；这里运行其余单元测试。
           $browserTests = @(
