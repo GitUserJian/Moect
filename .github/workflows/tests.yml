@@ -1,0 +1,62 @@
+name: 测试
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 后端单元测试 · Python 3.11
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: 安装 Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: 运行后端单元测试
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
+        run: |
+          # 浏览器界面回归需要 Playwright 与桌面环境，另行验证；这里运行其余单元测试。
+          $browserTests = @(
+            'test_annual_ui.py',
+            'test_archive_photos.py',
+            'test_favorites_ui.py',
+            'test_hidden_sessions_ui.py',
+            'test_moment_months_ui.py',
+            'test_moments_prompt_ui.py',
+            'test_moments_selection_ui.py',
+            'test_preview_pages.py',
+            'test_publisher_ui.py',
+            'test_release125_ui.py',
+            'test_retained_and_printing.py',
+            'test_startup_tutorial_ui.py'
+          )
+          $modules = Get-ChildItem tests -Filter 'test_*.py' |
+            Where-Object { $_.Name -notin $browserTests } |
+            Sort-Object Name |
+            ForEach-Object { 'tests.' + $_.BaseName }
+          python -m unittest @modules
