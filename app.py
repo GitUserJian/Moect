@@ -89,7 +89,14 @@ class Bridge(QObject):
                 elif action=='window_minimize':self.window.showMinimized()
                 elif action=='window_maximize':
                     self.window.showNormal() if self.window.isMaximized() else self.window.showMaximized()
-                elif action=='window_close':self.window.close()
+                elif action=='window_background':self.window.background()
+                elif action=='window_close':
+                    status = self.service.call('close_status', {})
+                    if not payload.get('confirmed') and (status['planned'] or status['busy']):
+                        self.send(request_id,False)
+                        return
+                    self.window.allow_exit = True
+                    self.window.close()
                 elif action!='window_state':raise ValueError('不支持的窗口操作')
                 self.send(request_id,{'maximized':self.window.isMaximized()});return
             if action == 'plugin_import':
@@ -133,7 +140,7 @@ class Bridge(QObject):
                 from core.online_protocol import web_url
                 QDesktopServices.openUrl(QUrl(web_url(payload.get('url'))));self.send(request_id,{'ok':True});return
             if action=='update_apply':
-                result=self.service.online.prepare_apply();self.send(request_id,result);self.window.close();return
+                result=self.service.online.prepare_apply();self.send(request_id,result);self.window.allow_exit=True;self.window.close();return
             def work(rid=request_id, a=action, p=payload):
                 try:
                     if a=='plugin_import': result=self.service.plugins.import_path(source)
@@ -196,9 +203,36 @@ class Window(QMainWindow):
         if result is not None:return result
         return super().nativeEvent(event_type,message)
 
+    tray = None
+    allow_exit = False
+
+    def background(self):
+        from PySide6.QtWidgets import QSystemTrayIcon, QMenu
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.showMinimized()
+            return
+        if self.tray is None:
+            self.tray = QSystemTrayIcon(self.windowIcon(), self)
+            menu = QMenu(self)
+            menu.addAction('显示主窗口', self.reopen)
+            menu.addAction('退出软件', lambda: self.reopen(True))
+            self.tray.activated.connect(lambda reason: self.reopen() if reason in
+                (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+            self.tray.setContextMenu(menu)
+        self.tray.show()
+        self.hide()
+
+    def reopen(self, quit=False):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.tray.hide()
+        if quit:
+            self.page.runJavaScript("window.dispatchEvent(new Event('moect-exit'))")
+
     def closeEvent(self,event):
-        active=any(t['status'] in ('running','queued') for t in self.service.config['tasks'])
-        if active and QMessageBox.question(self,'退出软件','仍有任务正在处理。退出会取消这些任务，是否退出？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+        if not self.allow_exit:
+            self.page.runJavaScript("window.dispatchEvent(new Event('moect-close'))")
             event.ignore(); return
         self.service.shutdown()
         self.bridge.pool.shutdown(wait=False,cancel_futures=True)
@@ -221,7 +255,8 @@ def main():
         QMessageBox.critical(None, 'Moect 启动失败', str(exc))
         return 1
     if args.demo: service.demo()
-    window=Window(service); window.show()
+    window=Window(service)
+    window.allow_exit=bool(args.smoke); window.show()
     if args.smoke:
         from tests.ui_smoke import run
         QTimer.singleShot(2000,lambda:run(window,Path(args.smoke),app))

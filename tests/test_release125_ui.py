@@ -72,6 +72,7 @@ class Release125UiTests(unittest.TestCase):
           window.pywebview={api:{invoke:async(action,payload={})=>{
             window.__calls.push(action);let result={ok:true};
             if(action==='state')result=state;
+            else if(action==='close_status')result={action:state.close_action||'ask',planned:!!window.__planned,busy:false};
             else if(action==='last_export_sessions')result=window.__lastExportSessions;
             else if(action==='detect')result={running:false,accounts:[{id:'synthetic-account',name:'Synthetic',wxid:'synthetic',connected:true}]};
             else if(action==='sessions')result=sessions;
@@ -115,6 +116,234 @@ class Release125UiTests(unittest.TestCase):
         page.goto(f'http://127.0.0.1:{self.server.server_port}/ui-qce/index.html')
         page.wait_for_function('() => window.__ready===true && window.__wce.sessions.length===4')
         return page, errors
+
+    def test_plugin_artwork_is_distinct_and_independent_of_accent(self):
+        page, errors = self.app(viewport={'width':982,'height':720})
+        page.evaluate("""() => {
+            const call=window.pywebview.api.invoke
+            window.pywebview.api.invoke=async(action,payload)=>{
+                const reply=await call(action,payload)
+                if(action==='state') {
+                    const entries=[['sensevoice','voice'],['plus-zipformer','voice'],['plus-assistant','assistant'],
+                        ['plus-bge','bge'],['plus-library','knowledge'],['plus-dawn','theme'],['plus-spring','theme'],
+                        ['local-ocean','theme'],['local-pine','theme'],['test-other','future']]
+                    reply.result.plugins=entries.map(([id,type])=>({
+                        id,type,name:id,version:'1.0.0',description:id,size:1024,enabled:false,installed:false,
+                        dark:'#93cff2',light:id==='local-pine'?'#126343':'#3662ad'
+                    }))
+                    reply.result.plus={active:false,styles:{}}
+                }
+                return reply
+            }
+            window.__wce.setTab('plugins')
+        }""")
+        icons=page.locator('.plugin-list .plugin-emblem')
+        expect(icons).to_have_count(13)
+        def artwork():
+            return icons.evaluate_all("""els=>els.map(e=>[getComputedStyle(e).backgroundImage,e.innerHTML,
+                e.offsetWidth,e.offsetHeight,e.closest('section').scrollWidth-e.closest('section').clientWidth])""")
+        first=artwork()
+        self.assertEqual(len({(row[0],row[1]) for row in first}),13)
+        self.assertTrue(all(row[2:]==[50,50,0] for row in first))
+        page.evaluate("""()=>{const root=document.documentElement;root.classList.add('dark')
+            root.style.setProperty('--primary','#ff0000')}""")
+        self.assertEqual(artwork(),first)
+        page.get_by_role('group',name='插件分类').get_by_role('button',name='主题',exact=True).click()
+        expect(icons).to_have_count(4)
+        self.assertEqual(errors,[])
+
+    def test_schedule_and_close_choices(self):
+        page, errors = self.app(viewport={'width':1024,'height':720})
+        page.evaluate("""() => {
+            const call=window.pywebview.api.invoke
+            window.pywebview.api.invoke=async(action,payload)=>{
+                const reply=await call(action,payload)
+                if(action==='state'||action==='settings')reply.result.session_scope='synthetic'
+                if(action==='schedule_list')return {result:{live:true,canIncrement:true,plans:window.__savedPlan?[window.__savedPlan]:[]}}
+                if(action==='collections')return {result:[{id:'groupA',name:'常用会话',sessions:['friend','sample@chatroom'],revision:1}]}
+                if(action==='schedule_save'){
+                    window.__savedPlan=payload
+                    return {result:{live:true,canIncrement:true,plans:[payload]}}
+                }
+                return reply
+            }
+            window.__wce.setTab('plugins')
+        }""")
+        page.get_by_role('switch',name='启用定时导出',exact=True).click()
+        page.locator('#nav-schedule').click()
+        page.get_by_role('button',name='新建计划',exact=True).click()
+        form=page.locator('[data-schedule-page]')
+        expect(form.locator('select,input[type=checkbox],input[type=time]')).to_have_count(0)
+        def menu(button,choice):
+            form.get_by_role('button',name=button,exact=True).click()
+            page.get_by_role('menuitem',name=choice,exact=True).click()
+        menu('执行小时，22 时','09 时')
+        menu('执行分钟，00 分','45 分')
+        menu('全部 (4)','好友 (1)')
+        form.get_by_role('checkbox',name='全选结果',exact=True).click()
+        expect(form.get_by_role('checkbox',name='普通好友',exact=True)).to_be_checked()
+        menu('好友 (1)','全部 (4)')
+        form.get_by_role('button',name='会话分组',exact=True).click()
+        group=page.get_by_role('dialog',name='会话分组',exact=True)
+        group.get_by_role('button',name='常用会话 2',exact=True).click()
+        expect(group).to_be_hidden()
+        expect(form.get_by_role('checkbox',name='合成群',exact=True)).to_be_checked()
+        expect(form.get_by_text('已选 2',exact=True)).to_be_visible()
+        form.get_by_role('button',name='固定间隔',exact=True).click()
+        menu('导出间隔，每 1 小时','每 2 小时')
+        form.get_by_role('button',name='每天',exact=True).click()
+        form.get_by_role('button',name='固定间隔',exact=True).click()
+        expect(form.get_by_role('button',name='导出间隔，每 2 小时')).to_be_visible()
+        menu('导出格式，HTML','SQLite')
+        mode=form.get_by_role('group',name='归档方式')
+        expect(mode).to_have_count(0)
+        expect(form.get_by_text('每次另存',exact=True)).to_be_visible()
+        menu('导出格式，SQLite','JSONL')
+        expect(mode.get_by_role('button',name='自动增量')).to_have_attribute('aria-pressed','true')
+        expect(form.get_by_role('button',name='快照刷新，')).to_have_count(0)
+        form.get_by_role('button',name='更多设置').click()
+        menu('快照刷新，每次导出前','每 30 分钟')
+        menu('导出间隔，每 2 小时','每 15 分钟')
+        expect(form.get_by_role('button',name='快照刷新，每次导出前')).to_be_visible()
+        menu('导出间隔，每 15 分钟','每 2 小时')
+        expect(form.get_by_role('button',name='快照刷新，每 30 分钟')).to_be_visible()
+        mode.get_by_role('button',name='每次另存').click()
+        picker=form.locator('moect-date-range')
+        picker.locator('.trigger').click()
+        period=picker.get_by_role('dialog',name='选择时间范围（北京时间）',exact=True)
+        period.get_by_role('button',name='回到今天').click()
+        period.get_by_role('button',name='应用并确定').click()
+        expect(picker).to_have_attribute('end',re.compile('T23:59$'))
+        mode.get_by_role('button',name='自动增量').click()
+        picker.locator('.trigger').click()
+        single=picker.get_by_role('dialog',name='选择开始时间（北京时间）',exact=True)
+        expect(single).to_contain_text('最新')
+        single.get_by_role('button',name='取消',exact=True).click()
+        mode.get_by_role('button',name='每次另存').click()
+        expect(picker).to_have_attribute('end',re.compile('T23:59$'))
+        mode.get_by_role('button',name='自动增量').click()
+        page.get_by_role('button',name='保存计划',exact=True).click()
+        page.wait_for_function('!!window.__savedPlan')
+        saved=page.evaluate('window.__savedPlan')
+        self.assertEqual((saved['minutes'],saved['refresh'],saved['sessions'],saved['incremental']),(120,30,['friend','sample@chatroom'],True))
+        self.assertEqual((saved['at'],saved['format']),('09:45','jsonl'))
+        self.assertTrue(saved['start'].endswith('T00:00'))
+        self.assertEqual(saved['end'],'')
+        expect(form.get_by_role('button',name='立即执行')).to_be_visible()
+        close=page.get_by_title('关闭窗口',exact=True)
+        close.click()
+        dialog=page.get_by_role('dialog',name='关闭主窗口',exact=True)
+        remember=dialog.get_by_role('checkbox',name='不再提示')
+        expect(remember).to_be_visible()
+        def center_y(element):
+            rect=element.bounding_box()
+            return rect['y']+rect['height']/2
+        for text in ('后台运行','退出软件'):
+            self.assertAlmostEqual(center_y(remember),center_y(dialog.get_by_role('button',name=text)),delta=1)
+        remember.click()
+        expect(remember).to_be_checked()
+        dialog.get_by_role('button',name='后台运行').click()
+        expect(dialog).to_be_hidden()
+        close.click()
+        page.wait_for_function("window.__calls.filter(name=>name==='window_background').length===2")
+        page.locator('#nav-settings').click()
+        choices=page.get_by_role('group',name='关闭主窗口时')
+        choices.get_by_role('button',name='退出软件',exact=True).click()
+        expect(choices.get_by_role('button',name='退出软件',exact=True)).to_have_attribute('aria-pressed','true')
+        page.evaluate('window.__planned=true')
+        close.click()
+        warning=page.get_by_role('dialog',name='确认退出 Moect？')
+        expect(warning).to_be_visible()
+        self.assertNotIn('window_close',page.evaluate('window.__calls'))
+        warning.get_by_role('button',name='仍要退出').click()
+        page.wait_for_function("window.__calls.includes('window_close')")
+        self.assertEqual(errors,[])
+
+    def test_discovery_window_buttons_are_scoped(self):
+        page, errors = self.app(viewport={'width':1062,'height':796},device_scale_factor=2)
+        page.emulate_media(reduced_motion='no-preference')
+        page.locator('#nav-sessions').click()
+        page.evaluate("""() => {
+          const invoke = window.pywebview.api.invoke
+          let maximized=false
+          window.pywebview.api.invoke=async(action,payload)=>{
+            const response=await invoke(action,payload)
+            if(action==='window_maximize')response.result.maximized=maximized=!maximized
+            return response
+          }
+        }""")
+        opener=page.get_by_role('button',name='全局搜索',exact=True)
+        opener.click()
+        dialog=page.get_by_role('dialog',name='全局搜索',exact=True)
+        title=dialog.locator('.moect-workspace-titlebar')
+        field=dialog.get_by_role('textbox',name='在所有可见会话中查找原话',exact=True)
+        field.fill('保留输入')
+        close=title.get_by_role('button',name='关闭',exact=True)
+        close.hover()
+        self.assertTrue(close.evaluate("""button => {
+          const frame=button.closest('[role=dialog]').getBoundingClientRect()
+          const box=button.getBoundingClientRect()
+          return frame.right-box.right >= 12 && box.top-frame.top >= 12
+            && parseFloat(getComputedStyle(button).borderRadius)>0
+        }"""))
+        for label in ('最小化','最大化','还原'):
+            title.get_by_role('button',name=label,exact=True).click()
+            expect(field).to_have_value('保留输入')
+        title.get_by_role('button',name='关闭',exact=True).click()
+        expect(dialog).to_be_hidden()
+        expect(opener).to_be_visible()
+        calls=page.evaluate("window.__calls.filter(name=>['window_minimize','window_maximize','window_close'].includes(name))")
+        self.assertEqual(calls,['window_minimize','window_maximize','window_maximize'])
+        opener.click()
+        dialog.get_by_role('button',name='关闭全局搜索',exact=True).click()
+        expect(dialog).to_be_hidden()
+        page.get_by_title('关闭窗口',exact=True).click()
+        dialog=page.get_by_role('dialog',name='关闭主窗口',exact=True)
+        expect(dialog).to_be_visible()
+        dialog.get_by_role('button',name='退出软件',exact=True).click()
+        page.wait_for_function("window.__calls.filter(name=>name==='window_close').length===1")
+        self.assertEqual(errors,[])
+
+    def test_discovery_copies_only_question_and_filters_for_mcp(self):
+        page, errors = self.app(viewport={'width':960,'height':640})
+        page.evaluate("""() => {
+            window.__wce.setTab('sessions')
+            Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.__copied=value}}})
+            const invoke=window.pywebview.api.invoke
+            window.pywebview.api.invoke=async (action,payload)=>{
+                if(action==='discovery_query')return {result:{items:[{id:'0_1_9',name:'合成群',session_id:'group',
+                    stamp:1,time:null,kind:'text',sender:'甲',excerpt:'不应写入剪贴板的聊天内容'}],total:1}}
+                if(action==='mcp_config')return {result:{command:'synthetic',args:[]}}
+                return invoke(action,payload)
+            }
+        }""")
+        page.get_by_role('button',name='全局搜索',exact=True).click()
+        dialog=page.get_by_role('dialog',name='全局搜索',exact=True)
+        button=lambda label: dialog.get_by_role('button',name=label,exact=True)
+        button('知识库').click()
+        button('AI 助手').click()
+        expect(button('复制提问')).to_be_disabled()
+        expect(button('检测模型')).to_have_count(0)
+        button('首次连接 Moect').click()
+        button('复制配置').click()
+        self.assertEqual(json.loads(page.evaluate('window.__copied'))['mcpServers']['moect']['command'],'synthetic')
+        dialog.get_by_placeholder('问问聊天记录',exact=False).fill('约好哪天集合？')
+        dialog.get_by_label('限定会话',exact=True).fill('合成群')
+        dialog.get_by_label('限定发送人',exact=True).fill('甲')
+        dialog.locator('moect-date-range').evaluate("""el=>el.dispatchEvent(new CustomEvent('range-change',
+          {detail:{start:'2027-01-01T00:00',end:'2027-01-31T23:59'}}))""")
+        button('查找原文').click()
+        expect(dialog.get_by_text('不应写入剪贴板的聊天内容')).to_be_visible()
+        button('AI 助手').click()
+        button('复制提问').click()
+        prompt=page.evaluate('window.__copied')
+        self.assertNotIn('不应写入剪贴板',prompt)
+        self.assertEqual(json.loads(prompt.splitlines()[1]),dict(mode='ask',query='约好哪天集合？',
+            chat='合成群',sender='甲',start='2027-01-01T00:00',end='2027-01-31T23:59:59.999999'))
+        button('本机模型').click()
+        expect(button('检测模型')).to_be_visible()
+        self.assertNotIn('discovery_models',page.evaluate('window.__calls'))
+        self.assertEqual(errors,[])
 
     def test_last_export_restores_available_conversations_without_starting_export(self):
         page, errors = self.app(last_export_sessions=['friend', 'sample@chatroom', 'removed-chat'])
@@ -504,6 +733,63 @@ class Release125UiTests(unittest.TestCase):
                     expect(page.get_by_text('暂无任务记录', exact=True)).to_be_visible()
                 self.assertEqual(errors, [])
 
+    def test_archive_inspector_keeps_a_single_header_and_resets_attachment_scroll(self):
+        for width, height, title in ((1062, 796, '合成群'), (960, 640, '合成导出任务名称' * 15)):
+            with self.subTest(viewport=(width, height)):
+                task = dict(id='archive', title=title, kind='export', category='sessions',
+                            format='html', status='completed', receipt='folder', issue_count=73)
+                page, errors = self.app(viewport=dict(width=width, height=height), tasks=[task])
+                page.evaluate("""() => {
+                    const invoke = window.pywebview.api.invoke;
+                    window.pywebview.api.invoke = async (action, payload) => {
+                        if (action !== 'task_issues') return invoke(action, payload);
+                        const offset = payload.offset;
+                        if (offset === 50) await new Promise(done => window.releaseIssues = done);
+                        const items = Array.from({length: Math.min(50, 73-offset)}, (_, i) => ({
+                            title:'合成群', sender:'成员', stamp:1800000000, media:'image', reason:'missing',
+                            account_chat:'sample@chatroom', anchor:'0_'+(offset+i+1), label:'附件'+(offset+i+1)+'.jpg'
+                        }));
+                        return {result:{total:73, unique:73, items}};
+                    };
+                }""")
+                page.locator('#nav-tasks').click()
+                page.get_by_role('button', name='归档检查', exact=True).click()
+                dialog = page.get_by_role('dialog', name='归档检查', exact=True)
+                header = dialog.locator('header')
+                name = header.get_by_text(title, exact=True)
+                expect(name).to_have_attribute('title', title)
+                attachments = dialog.get_by_role('region', name='附件明细')
+                pager = dialog.get_by_role('navigation', name='附件分页')
+                for number, action in ((1, None), (2, '下一页'), (1, '上一页')):
+                    if action:
+                        self.assertGreater(attachments.evaluate('el => {el.scrollTop = el.scrollHeight; return el.scrollTop}'), 0)
+                        pager.get_by_role('button', name=action, exact=True).click()
+                        if number == 2:
+                            page.wait_for_function('() => !!window.releaseIssues')
+                            expect(pager).to_contain_text('1 / 2')
+                            expect(attachments.get_by_text('图片 附件50.jpg', exact=True)).to_be_in_viewport()
+                            page.evaluate('window.releaseIssues()')
+                    expect(pager).to_contain_text(f'{number} / 2')
+                    first = attachments.get_by_text('图片 附件51.jpg' if number == 2 else '图片 附件1.jpg', exact=True)
+                    expect(first).to_be_in_viewport()
+                    expect(attachments.get_by_role('button', name='定位原消息')).to_have_count(23 if number == 2 else 50)
+                    self.assertEqual(attachments.evaluate('el => el.scrollTop'), 0)
+                    layout = header.evaluate("""el => {
+                        const rect = el.getBoundingClientRect(), name = el.querySelector('p');
+                        const title = el.querySelector('h2').getBoundingClientRect(), text = name.getBoundingClientRect();
+                        const verification = el.parentElement.querySelector('[role="status"]').parentElement;
+                        return {height:rect.height, gap:verification.getBoundingClientRect().top-rect.bottom,
+                                centers:(title.top+title.bottom-text.top-text.bottom)/2, clipped:name.scrollHeight>name.clientHeight,
+                                truncated:name.scrollWidth>name.clientWidth, ellipsis:getComputedStyle(name).textOverflow};
+                    }""")
+                    self.assertLessEqual(abs(layout['centers']), 1)
+                    self.assertFalse(layout['clipped'])
+                    self.assertEqual(layout['truncated'], title != '合成群')
+                    self.assertEqual(layout['ellipsis'], 'ellipsis')
+                    self.assertLessEqual(layout['height'], 40)
+                    self.assertTrue(8 <= layout['gap'] <= 16, layout)
+                self.assertEqual(errors, [])
+
     def test_task_file_details_are_visible_beyond_the_overview_list(self):
         tasks = [
             dict(id=f'export-{index}', kind='export', category='sessions',
@@ -814,6 +1100,15 @@ class Release125UiTests(unittest.TestCase):
         self.assertEqual(slider.input_value(),'5')
         self.assertEqual(slider.get_attribute('aria-valuetext'),'不限制')
         slider.scroll_into_view_if_needed()
+        # Wait for font layout and the opening transition before comparing pixels.
+        slider.evaluate("""async el => {
+            await document.fonts.ready
+            for (let node = el; node; node = node.parentElement) {
+                await Promise.allSettled(node.getAnimations()
+                    .filter(a => Number.isFinite(a.effect.getComputedTiming().endTime))
+                    .map(a => a.finished))
+            }
+        }""")
         idle = slider.screenshot()
         bounds = slider.bounding_box()
         page.mouse.move(bounds['x'] + bounds['width'] - 8, bounds['y'] + bounds['height'] / 2)
@@ -1199,8 +1494,8 @@ class Release125UiTests(unittest.TestCase):
         page, errors = self.app()
         page.evaluate("window.__wce.setTab('settings')")
         cards = page.locator('.settings-grid > section')
-        self.assertEqual(cards.count(), 5)
-        self.assertEqual(cards.locator('h3').all_text_contents(), ['导出位置','数据来源','外观','缓存与存储','使用帮助'])
+        self.assertEqual(cards.count(), 6)
+        self.assertEqual(cards.locator('h3').all_text_contents(), ['导出位置','数据来源','外观','关闭主窗口时','缓存与存储','使用帮助'])
         for dark in (False, True):
             if dark:
                 page.get_by_role('button', name='切换到深色', exact=True).click()
@@ -1916,14 +2211,20 @@ class Release125UiTests(unittest.TestCase):
                 expect(dialog).to_have_attribute('data-dialog-trigger-shape', '')
                 expect(dialog.locator('.moect-dialog-surface.frosted-dialog')).to_be_visible()
                 titlebar = dialog.locator('.moect-workspace-titlebar')
-                alpha = titlebar.evaluate("""bar => {
-                  const canvas = document.createElement('canvas');
-                  const ctx = canvas.getContext('2d');
-                  ctx.fillStyle = getComputedStyle(bar).backgroundColor;
-                  ctx.fillRect(0, 0, 1, 1);
-                  return ctx.getImageData(0, 0, 1, 1).data[3];
-                }""")
-                self.assertTrue(0 < alpha < 255)
+                self.assertTrue(titlebar.evaluate("""bar => {
+                  const frame = bar.closest('[role=dialog]').getBoundingClientRect();
+                  const header = bar.getBoundingClientRect();
+                  const drag = bar.querySelector('[data-window-drag]').getBoundingClientRect();
+                  const controls = bar.querySelector('[aria-label="最小化"]').getBoundingClientRect();
+                  const close = bar.querySelector('[title="关闭弹窗"]');
+                  const title = bar.querySelector('h2').getBoundingClientRect();
+                  return getComputedStyle(bar).backgroundColor === 'rgba(0, 0, 0, 0)'
+                    && Math.abs(header.top - frame.top) < 1 && Math.abs(header.width - frame.width) < 1
+                    && title.right <= drag.left && drag.width > 24 && drag.right <= controls.left
+                    && frame.right - close.getBoundingClientRect().right >= 12
+                    && parseFloat(getComputedStyle(close).borderRadius) > 0
+                    && title.top < controls.bottom && title.bottom > controls.top;
+                }"""))
                 dialog.get_by_role('button', name='最小化', exact=True).click()
                 page.wait_for_function('() => window.__calls.includes("window_minimize")')
                 dialog_id = dialog.get_attribute('aria-labelledby')
@@ -1949,8 +2250,9 @@ class Release125UiTests(unittest.TestCase):
         self.assertAlmostEqual(frame['width'], 1288, delta=1)
         self.assertAlmostEqual(frame['x'] + frame['width'] / 2, 660, delta=1)
         bar = preview.locator('.moect-workspace-titlebar').bounding_box()
-        self.assertAlmostEqual(bar['x'], 0, delta=1)
-        self.assertAlmostEqual(bar['width'], 1320, delta=1)
+        self.assertAlmostEqual(bar['x'], frame['x'], delta=1)
+        self.assertAlmostEqual(bar['y'], frame['y'], delta=1)
+        self.assertAlmostEqual(bar['width'], frame['width'], delta=1)
         avatar = preview.locator('.flex.gap-3.rounded-xl > div').first
         picker = preview.get_by_role('button', name='选择时间范围', exact=True)
         self.assertAlmostEqual(avatar.bounding_box()['x'], picker.bounding_box()['x'], delta=1)
@@ -2494,6 +2796,16 @@ class Release125UiTests(unittest.TestCase):
                     page.keyboard.press('Escape')
                     jump = page.get_by_label('跳转页码', exact=True)
                     self.assertTrue(jump.is_visible())
+                    # The wide sidebar places the jump controls below the number row.
+                    expect(page.locator('html')).to_have_class(re.compile(r'\bhas-sidebar\b'))
+                    self.assertAlmostEqual(jump.bounding_box()['width'], 60, delta=1)
+                    rail = page.locator('body>header').bounding_box()
+                    wide = page.locator('#page-jump-controls').bounding_box()
+                    self.assertGreaterEqual(wide['x'], rail['x'])
+                    self.assertLessEqual(wide['x']+wide['width'], rail['x']+rail['width']+1)
+                    page.set_viewport_size({'width':1180,'height':800})
+                    expect(page.locator('html')).not_to_have_class(re.compile(r'\bhas-sidebar\b'))
+                    expect(jump).to_be_visible()
                     self.assertLessEqual(jump.bounding_box()['width'], 54)
                     numbers, controls = page.locator('#pagination').bounding_box(), page.locator('#page-jump-controls').bounding_box()
                     self.assertGreaterEqual(controls['x'], numbers['x'] + numbers['width'])

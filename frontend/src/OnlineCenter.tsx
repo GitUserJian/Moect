@@ -1,4 +1,4 @@
-import {createContext,createRef,useCallback,useContext,useEffect,useMemo,useRef,useState} from 'react'
+import {createContext,createRef,useCallback,useContext,useEffect,useImperativeHandle,useMemo,useRef,useState} from 'react'
 import type {MouseEvent} from 'react'
 import {createPortal} from 'react-dom'
 import ReactMarkdown,{type Components} from 'react-markdown'
@@ -94,7 +94,7 @@ function useOnlineMarkdown(body?:string){
 // An automatic notice has no click event, so use the announcement shortcut's resting shape.
 const automaticNoticeShape={width:36,height:36}
 
-export function OnlineCenter({summary,blocked,sidebar}:{summary:any;blocked:boolean;sidebar:boolean}){
+export function OnlineCenter({checkUpdate,summary,blocked,sidebar}:{checkUpdate:React.Ref<React.MouseEventHandler<HTMLButtonElement>>;summary:any;blocked:boolean;sidebar:boolean}){
   const [data,setData]=useState<any>(null),[mode,setMode]=useState<'notices'|'update'|null>(null),[panel,setPanel]=useState<'notices'|'update'>('notices'),[selected,setSelected]=useState(''),[remaining,setRemaining]=useState(2),[saving,setSaving]=useState(false),[host,setHost]=useState<HTMLElement|null>(null)
   const [triggerShape,recordTriggerShape]=useDialogTriggerShape()
   const shown=useRef(new Set<string>()),focusQueue=useRef<Promise<any>>(Promise.resolve()),openRef=useRef(mode),blockedRef=useRef(blocked),dataRef=useRef<any>(null)
@@ -141,6 +141,7 @@ export function OnlineCenter({summary,blocked,sidebar}:{summary:any;blocked:bool
     return()=>{stopped=true;clearInterval(timer);window.removeEventListener('focus',sync);window.removeEventListener('blur',sync);document.removeEventListener('visibilitychange',sync);focusQueue.current=focusQueue.current.catch(()=>{}).then(()=>call('notice_focus',{id:notice.id,active:false})).catch(()=>{})}
   },[mode,notice?.id,notice?.read])
   const show=(next:'notices'|'update',event:MouseEvent<HTMLButtonElement>)=>{recordTriggerShape(event);setPanel(next);setMode(next);if(next==='notices'){setSelected(first?.id||'');if(first)shown.current.add(first.id)}void call('online_check').catch(()=>{})}
+  useImperativeHandle(checkUpdate,()=>event=>show('update',event))
   const read=async()=>{
     if(!notice)return
     if(notice.read){dismiss();return}

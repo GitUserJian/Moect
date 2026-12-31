@@ -10,10 +10,13 @@ type Review = Origin & {
   license:string; platforms:string; description:string; permissions:string
 }
 type PackageInfo = {name:string; version:string; size:number; sha256:string}
-type Theme = PackageInfo & {id:string; light:string; dark:string; description:string}
-type Checked = PackageInfo & {id:string; number:number|string; token:string; revision:number; description:string
-  light?:string; dark?:string; licenseText?:string}
-type Entry = Theme & {repo:string; commit:string; withdrawn:boolean}
+type PluginInfo = PackageInfo & {
+  id:string; type:string; description:string; light?:string; dark?:string; hostPermissions?:string[]
+}
+type Checked = PluginInfo & {
+  number:number|string; token:string; revision:number; licenseText?:string; recipeText?:string
+}
+type Entry = PluginInfo & {repo:string; commit:string; withdrawn:boolean}
 type Official = PackageInfo & {
   id:string; error?:string
   bundledVersion:string; bundledSize:number; bundledSha256:string; filename:string
@@ -65,6 +68,12 @@ function OriginLinks({item,open}:{item:Origin;open:Props['openLink']}) {
       发布页{item.tag&&' · '+item.tag}<ArrowUpRight size={13}/>
     </button>}
   </div>
+}
+
+function capabilities(item:PluginInfo) {
+  const label=item.type==='assistant'?'AI 助手':item.type==='knowledge'?'AI 知识库':'未知功能'
+  const access=item.hostPermissions?.join('、')||'请更新发布中心后核对'
+  return label+'（'+item.type+'） · 可用权限 · '+access
 }
 
 function Colors({theme}:{theme:Checked}) {
@@ -160,7 +169,8 @@ export function PublisherPlugins({state,busy,execute,openLink,startupError}:Prop
       title:'审核通过并上架？',
       text:runtime
         ?'请确认已核对源码、运行库、三端兼容性与分发许可。发布中心将复核 GitHub 发布页和插件包，再更新 Cloudflare 签名清单。'
-        :'请确认已审查数据安全、三端兼容性与分发许可。发布中心将重新校验本次提交，在 Moect-Plugins 仓库发布此版 ZIP，再更新 Cloudflare 签名目录。',
+        :(item.recipeText?capabilities(item)+'。请确认已逐条审查模型指令和任务。':'')+
+          '请确认数据安全、三端兼容性与分发许可。发布中心将重新校验本次提交和下载包，再更新 Cloudflare 签名目录。',
       detail:item.name+' · v'+item.version+(typeof item.number==='number'?' · #'+item.number:''),
       digest:item.sha256,label:'确认上架',
       payload:{kind:'plugin_publish',number:item.number,token:item.token,sha256:item.sha256,revision:item.revision}
@@ -235,7 +245,7 @@ export function PublisherPlugins({state,busy,execute,openLink,startupError}:Prop
         <div className="pp-detail">
           <div className="pp-line">
             <div className="pp-links">
-              <Pill>{review.error?'待修正':runtime?'功能插件':review.type==='theme'?'配色主题':'接口评审'}</Pill>
+              <Pill>{review.error?'待修正':review.type==='theme'?'配色主题':'功能插件'}</Pill>
               {(upgrade||review.releaseUrl)&&<Pill>版本升级</Pill>}
             </div>
             <OriginLinks item={review} open={openLink}/>
@@ -250,12 +260,18 @@ export function PublisherPlugins({state,busy,execute,openLink,startupError}:Prop
             {review.license&&<><dt>许可证</dt><dd>{review.license}</dd></>}
             {review.platforms&&<><dt>兼容系统</dt><dd>{review.platforms}</dd></>}
             {review.description&&<><dt>功能说明</dt><dd>{review.description}</dd></>}
-            {review.permissions&&<><dt>数据与联网</dt><dd>{review.permissions}</dd></>}
+            {review.permissions&&<><dt>作者声明</dt><dd>{review.permissions}</dd></>}
           </dl>
-          {review.type==='other'&&!review.error&&<p className="pub-settings-note">这类插件需要单独适配接口。请在 GitHub 核对用途和数据权限。</p>}
+          {review.type==='other'&&!preview&&!review.error&&<p className="pub-settings-note">仅接受主程序支持的功能配置，不运行投稿代码。校验后请核对实际权限、模型指令和每项任务。</p>}
           {preview&&review.status==='pending'&&<div className="pp-proof" ref={proof}>
             <strong><CheckCircle2 size={15}/>已校验 · {preview.name} v{preview.version}</strong>
             {preview.description&&<p>{preview.description}</p>}<Colors theme={preview}/>
+            {preview.recipeText&&<>
+              <p>{capabilities(preview)}</p>
+              <details className="pp-more" open><summary>模型指令与任务 · content.json</summary>
+                <pre dir="ltr">{preview.recipeText}</pre>
+              </details>
+            </>}
             {preview.licenseText&&(runtime?<p>{preview.licenseText}</p>:
               <details className="pp-more"><summary>查看许可原文</summary><pre>{preview.licenseText}</pre></details>)}
             <PackageDetails item={preview}/>
@@ -265,7 +281,7 @@ export function PublisherPlugins({state,busy,execute,openLink,startupError}:Prop
           <button className="pub-button secondary" disabled={busy} onClick={()=>moderate(review)}>
             {review.status==='pending'?'标记未通过':'重新审核'}
           </button>
-          {review.status==='pending'&&(review.type==='theme'||runtime&&!!review.releaseUrl)&&!review.error&&
+          {review.status==='pending'&&(review.type==='theme'||review.type==='other'||runtime&&!!review.releaseUrl)&&!review.error&&
             (preview?<button className="pub-button primary" disabled={locked||reviewBlocked} onClick={()=>approve(preview)}>
               <ShieldCheck size={15}/>审核通过并上架
             </button>:<button className="pub-button primary" disabled={busy||reviewBlocked} onClick={()=>execute({kind:'plugin_review',number:review.number,token:review.token})}>
@@ -281,12 +297,13 @@ export function PublisherPlugins({state,busy,execute,openLink,startupError}:Prop
         const error=official?item.error:catalogError
         const blocked=locked||!!error
         return <div key={item.id} className="pp-entry" role="group" aria-label={item.name}>
-          {official?<span className="pub-history-icon"><Puzzle size={18}/></span>:
+          {official||item.type!=='theme'?<span className="pub-history-icon"><Puzzle size={18}/></span>:
             <span className="pub-history-icon" style={{backgroundColor:item.light,color:item.dark}}><Palette size={18}/></span>}
           <div>
             <h3>{item.name}{item.version&&' · v'+item.version} <Pill>{error?'同步失败':!item.version?'暂未上架':item.withdrawn?'已下架':'已上架'}</Pill></h3>
             {official?<p>本机清单 v{item.bundledVersion}</p>:<>
               <p>{item.description}</p>
+              {item.type!=='theme'&&<p>{capabilities(item)}</p>}
               <SourceLink repo={item.repo} commit={item.commit} open={openLink}/>
             </>}
             {official&&item.error&&<div className="pub-alert" role="alert">{item.error}</div>}

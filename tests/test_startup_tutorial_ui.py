@@ -300,6 +300,47 @@ class StartupTutorialUiTests(unittest.TestCase):
         expect(page.locator('button[title="重新连接并整理微信"]')).to_be_visible()
         self.assertFalse(page.evaluate("window.__calls.includes('reconnect')"))
 
+    def test_mcp_action_requires_review_and_explicit_approval_before_expiry(self):
+        page=self.page(seen=True)
+        page.evaluate("""() => {
+            const invoke=window.pywebview.api.invoke
+            window.__resolutions=[]
+            window.pywebview.api.invoke=async(action,payload)=>{
+                const response=await invoke(action,payload)
+                if(action==='state')response.result.mcp_action=structuredClone(window.__proposal)
+                if(action==='mcp_resolve'){
+                    window.__resolutions.push(structuredClone(payload))
+                    window.__proposal=null
+                }
+                return response
+            }
+        }""")
+        title='MCP 请求导出会话'
+        review=page.locator('[data-qce-toaster]').get_by_role('button',name='查看请求',exact=True)
+        dialog=page.get_by_role('dialog',name=title,exact=True)
+        expected=[]
+        for key,button in [('reject','拒绝'),('approve','确认执行'),('expired',None)]:
+            with self.subTest(request=key):
+                description='HTML · 隐私脱敏。保存到 Synthetic exports/'+key
+                page.evaluate('request=>{window.__proposal=request}',dict(id=key,title=title,description=description))
+                expect(review).to_be_visible()
+                expect(dialog).to_have_count(0)
+                self.assertEqual(page.evaluate('window.__resolutions'),expected)
+                review.click()
+                expect(dialog.get_by_text(description,exact=True)).to_be_visible()
+                self.assertEqual(page.evaluate('window.__resolutions'),expected)
+                if button:
+                    dialog.get_by_role('button',name=button,exact=True).click()
+                    expected.append(dict(id=key,approve=button=='确认执行'))
+                else:
+                    # The native service drops an expired proposal from the next state poll.
+                    page.evaluate('window.__proposal=null')
+                page.wait_for_function('()=>window.__wce.state.mcp_action===null')
+                expect(dialog).to_have_count(0)
+                expect(review).to_have_count(0)
+                self.assertEqual(page.evaluate('window.__resolutions'),expected)
+        self.assertNotIn('export',page.evaluate('window.__calls'))
+
     def test_mcp_help_is_manual_full_window_and_copies_the_local_config(self):
         page=self.page(seen=True)
         page.context.grant_permissions(['clipboard-read','clipboard-write'])

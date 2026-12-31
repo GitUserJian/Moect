@@ -6,6 +6,7 @@ import zipfile
 
 from scripts import publish_channel as channel, publish_community as community
 from . import publisher_candidates as candidates, publisher_upstream as upstream
+from .plugin_contract import PERMISSIONS, validate_recipe
 from .plugin_submissions import get_submission, list_submissions
 from .publisher_cloud import CloudflareR2
 from .publisher_official import change_official, official_summary, read_official
@@ -17,6 +18,17 @@ READ_ONLY = ('plugins_refresh', 'plugin_updates', 'plugin_lookup', 'plugin_revie
 OFFICIAL = ('official_publish', 'official_withdraw', 'official_restore')
 ACTIONS = (*READ_ONLY, *OFFICIAL, 'plugin_decide', 'plugin_publish', 'plugin_withdraw', 'plugin_restore')
 STALE = '投稿或版本信息已变化，请刷新并重新审核。'
+
+
+def _review_text(text):
+    # Show invisible controls (including bidi overrides) without reordering reviewer text.
+    return ''.join(c if c.isprintable() or c in '\n\r\t' else ascii(c)[1:-1] for c in text)
+
+
+def _descriptor(entry):
+    manifest = entry['theme']
+    return dict(manifest, hostPermissions=list(PERMISSIONS.get(manifest['type'], ())),
+                size=entry['size'], sha256=entry['sha256'])
 
 
 class PluginDesk:
@@ -56,7 +68,8 @@ class PluginDesk:
 
     def _review_status(self, row):
         for entry in self.state['entries']:
-            if all(entry[k] == row[k] for k in ('id', 'repo', 'commit', 'version')):
+            if (candidates.category(entry['type']) == row['type']
+                    and all(entry[k] == row[k] for k in ('id', 'repo', 'commit', 'version'))):
                 return 'published'
         return next((e['decision'] for e in reversed(self.events)
                      if e.get('id') == row['id'] and e.get('token') == row['token'] and e.get('decision')), 'pending')
@@ -70,8 +83,8 @@ class PluginDesk:
     def _catalog(self, data):
         if not data:
             raise ValueError('未找到已签名的插件目录，请检查 R2 配置。')
-        entries = [dict(entry['theme'], **{field: entry[field] for field in
-                   ('repo', 'commit', 'withdrawn', 'sha256', 'size')}) for entry in data['plugins'].values()]
+        entries = [dict(_descriptor(entry), repo=entry['repo'], commit=entry['commit'],
+                        withdrawn=entry['withdrawn']) for entry in data['plugins'].values()]
         with self.lock:
             if data['revision'] < self.state['revision']:
                 raise ValueError('目录版本已过期，请重新同步。')
@@ -186,8 +199,8 @@ class PluginDesk:
         if row['status'] != 'pending' or row['error']:
             raise ValueError(row['error'] or STALE)
         if not row.get('releaseUrl'):
-            if row['type'] != 'theme':
-                raise ValueError('此类插件需要先适配接口。')
+            if row['type'] not in ('theme', 'other'):
+                raise ValueError('仅支持配色主题和主程序已开放的功能配置。')
             return row, None, None
         key = row['id']
         entry = candidates.sources(self.state).get(key)
@@ -236,11 +249,15 @@ class PluginDesk:
             raise ValueError(STALE)
         return self._record('已在本机驳回' if decision == 'rejected' else '已重新送审', row, row, decision)
 
-    def _theme(self, row, source, release, folder):
+    def _data_package(self, row, source, release, folder):
         path, entry = community.build_package(row['repo'], row['commit'], row['id'], row['version'], folder)
+        kind = entry['theme']['type']
+        if candidates.category(kind) != row['type'] or (source and source['type'] != kind):
+            self.clear_preview()
+            raise ValueError('插件实际类型与投稿分类或已上架版本不符。')
         if release:
             self.host._progress('正在校验发布页 ZIP 与审核提交')
-            candidates.verify_theme_download(source, release, entry, folder)
+            candidates.verify_data_download(source, release, entry, folder)
         return path, entry
 
     def _preview(self, payload):
@@ -263,15 +280,18 @@ class PluginDesk:
                 raise
         else:
             with tempfile.TemporaryDirectory() as folder:
-                path, entry = self._theme(row, source, release, folder)
+                path, entry = self._data_package(row, source, release, folder)
                 data = community.fetch_catalog(self.client(), self.public_key)
                 self._catalog(data)
                 if release and candidates.sources(self.state).get(row['id']) != source:
                     raise ValueError(STALE)
                 community.check_version(data['plugins'], entry['theme'], entry['repo'])
+                preview = _descriptor(entry)
                 with zipfile.ZipFile(path) as archive:
-                    license_text = archive.read('LICENSE').decode('utf-8-sig')
-                preview = dict(entry['theme'], size=entry['size'], sha256=entry['sha256'], licenseText=license_text)
+                    preview['licenseText'] = _review_text(archive.read('LICENSE').decode('utf-8-sig'))
+                    if row['type'] == 'other':
+                        recipe = validate_recipe(preview['type'], archive.read('content.json'))
+                        preview['recipeText'] = _review_text(json.dumps(recipe, ensure_ascii=False, indent=2))
         with self.lock:
             self.state['checked'] = dict(preview, number=row['number'], token=row['token'],
                                          commit=row['commit'], revision=self.state['revision'])
@@ -295,8 +315,8 @@ class PluginDesk:
             revision = None
         else:
             with tempfile.TemporaryDirectory() as folder:
-                path, entry = self._theme(row, source, release, folder)
-                if entry['sha256'] != checked['sha256']:
+                path, entry = self._data_package(row, source, release, folder)
+                if entry['theme']['type'] != checked['type'] or entry['sha256'] != checked['sha256']:
                     self.clear_preview()
                     raise ValueError('本次构建与审核时的插件包不同，已停止发布。')
                 data = community.publish(client, self.public_key, secret, package=(path, entry),
@@ -314,6 +334,8 @@ class PluginDesk:
         entry = next((x for x in self.state['entries'] if x['id'] == key), None)
         if not entry or entry['version'] != payload.get('version') or entry['withdrawn'] == withdrawing:
             raise ValueError(STALE)
+        if not withdrawing and not candidates.category(entry['type']):
+            raise ValueError('请更新发布中心后再恢复该插件。')
         self.host._progress('正在核对原版插件和线上目录')
         data = community.publish(client, self.public_key, secret, expected_revision=payload['revision'], progress=self.host._progress,
                                  **{'withdraw' if withdrawing else 'restore':key})

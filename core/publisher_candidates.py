@@ -7,14 +7,21 @@ from urllib.parse import quote
 
 from . import publisher_upstream as upstream
 from .online_protocol import digest, version
-from .plugin_catalog import MAX_ZIP, validate_release_tag, validate_repo
+from .plugin_catalog import MAX_ZIP, PUBLIC_RECIPES, validate_release_tag, validate_repo
 from .plugin_registry import CATALOG, REPOSITORY, package_filename, release_tag
 from .plugins import verify_files
 from .publisher_official import inspect_runtime
 
 
+def category(kind):
+    if kind in PUBLIC_RECIPES:
+        return 'other'
+    return 'theme' if kind == 'theme' else None
+
+
 def sources(state):
-    entries = {e['id']:e for e in state['entries'] if e['id'] not in CATALOG and not e['withdrawn']}
+    entries = {e['id']:e for e in state['entries']
+               if e['id'] not in CATALOG and not e['withdrawn'] and category(e['type'])}
     for entry in state['officials']:
         if entry['id'] in CATALOG and entry['version'] and not entry['withdrawn']:
             entries[entry['id']] = dict(entry, repo=REPOSITORY)
@@ -45,14 +52,14 @@ def scan(entries, candidates):
 
 
 def _identity(row):
-    return (row['id'], row['repo'].lower(), row['version'], row['commit'])
+    return (row['id'], row['repo'].lower(), row['version'], row['commit'], row['type'])
 
 
 def merge_reviews(state, issues, candidates):
     # A matching Issue supplies the author's notes. It must not create a second
     # approval path that bypasses the release/asset check.
     entries = sources(state)
-    by_source = {_identity(r):r for r in issues if not r['error'] and r['type']=='theme'}
+    by_source = {_identity(r):r for r in issues if not r['error'] and r['type'] in ('theme', 'other')}
     updates, matched = [], set()
     for key, cached in candidates.items():
         entry = entries.get(key)
@@ -71,7 +78,8 @@ def merge_reviews(state, issues, candidates):
                 continue
         except (KeyError, ValueError, TypeError):
             continue
-        item = dict(id=key, repo=entry['repo'], version=cached['version'], commit=cached['commit'])
+        item = dict(id=key, repo=entry['repo'], version=cached['version'], commit=cached['commit'],
+                    type='runtime' if key in CATALOG else category(entry['type']))
         source = _identity(item)
         issue = by_source.get(source) if key not in CATALOG else None
         if issue:
@@ -82,15 +90,15 @@ def merge_reviews(state, issues, candidates):
         else:
             item.update(number='release:'+key, title=entry['name']+' · 版本更新', error='',
                         author=author, description=notes or '请查看发布页的更新说明。',
-                        type='runtime' if key in CATALOG else 'theme', license='', permissions='', platforms='')
+                        license='', permissions='', platforms='')
         item.update(tag=tag, token=proof,
                     releaseUrl=f"https://github.com/{entry['repo']}/releases/tag/{quote(tag, safe='')}")
         updates.append(item)
     return updates + [r for r in issues if _identity(r) not in matched]
 
 
-def verify_theme_download(entry, release, package, folder):
-    """The manual GitHub download must import as the very same two reviewed files."""
+def verify_data_download(entry, release, package, folder):
+    """The manual GitHub download must import as the same reviewed files."""
     target = Path(folder)/'manual.zip'
     assets = release['assets']
     if len(assets) > 1:
@@ -100,9 +108,10 @@ def verify_theme_download(entry, release, package, folder):
     else:
         upstream.download_source(entry, release, target, MAX_ZIP)
     try:
-        verify_files(target, dict(package, type='theme'), target=Path(folder)/'manual-check')
+        verify_files(target, dict(package, **package['theme']), target=Path(folder)/'manual-check')
     except (ValueError, zipfile.BadZipFile, RuntimeError):
-        raise ValueError('发布页的 ZIP 与审核源码不一致。请确认仅包含相同的 plugin.json 和 LICENSE。') from None
+        files = '、'.join(package['files'])
+        raise ValueError(f'发布页的 ZIP 与审核源码不一致。请确认仅包含相同的 {files}。') from None
 
 
 def prepare_runtime(entry, release, folder):

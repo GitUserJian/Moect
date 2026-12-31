@@ -180,8 +180,9 @@ def _media_html(m: dict, base_dir: str | None) -> str:
     v = (m.get("extra") or {}).get("voice_file")
     if v:
         rel = os.path.relpath(v, base_dir).replace("\\", "/")
-        out.append("<div class='att'>[语音 silk] <a href='%s'>%s</a></div>"
-                   % (html.escape(rel, quote=True), html.escape(os.path.basename(rel))))
+        label = "Opus" if rel.lower().endswith(".opusraw") else "silk"
+        out.append("<div class='att'>[语音 %s] <a href='%s'>%s</a></div>"
+                   % (label, html.escape(rel, quote=True), html.escape(os.path.basename(rel))))
     return "".join(out)
 
 

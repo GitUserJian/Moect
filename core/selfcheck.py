@@ -28,6 +28,20 @@ def run(report):
         result['windows'] = list(windows_version())
         with tempfile.TemporaryDirectory(prefix='moect-frozen-check-') as temporary:
             root = Path(temporary)
+            # Execute the frozen optional-plugin dependencies using temporary
+            # keys only. Never connect or inspect the user's actual profile.
+            from .plugin_access import _device, AUTHORITY, PUBLISHER, ECC
+            from .online_protocol import signed_payload
+            from Cryptodome.Signature import eddsa
+            import base64
+            device = root/'local'/'device.bin'
+            signing = _device(device, True)
+            checking = _device(device, False).public_key()
+            message = b'{"version":1}'
+            sig = eddsa.new(signing, 'rfc8032').sign(message)
+            doc = {'payload':base64.b64encode(message),'signature':base64.b64encode(sig)}
+            result['checks']['plugin_signatures'] = (signed_payload(doc, checking.export_key(format='PEM')) == {'version':1}
+                and all(not ECC.import_key(pub).has_private() for pub in (AUTHORITY,PUBLISHER)))
             source = root/'中文归档';source.mkdir()
             (source/'聊天.html').write_text('<p>Synthetic offline record</p>', encoding='utf-8')
             saved = update_options({}, {'zip': True, 'encrypt': True, 'password': 'Synthetic 密码'})

@@ -1,10 +1,12 @@
 """Exercise the built-in report and the real settings bridge using offline demo data."""
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from PIL import Image
 from playwright.sync_api import expect
 from core.service import Service
+from core.plugin_access import Offer, GROUP_REPORT
 from tests import test_release125_ui as harness
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -23,6 +25,8 @@ class AnnualUiTests(unittest.TestCase):
         self.svc=svc=Service(ROOT/'ui',self.dir/'app')
         self.addCleanup(svc.shutdown)
         svc.demo()
+        svc.plugins.access._server_clock = time.time(), time.time(), time.monotonic()
+        svc.plugins.access.offer = Offer(1, int(time.time()) + 3600, frozenset([GROUP_REPORT]))
         svc.config['export_dir']=str(self.dir/'out')
         host=harness.Release125UiTests()
         self.addCleanup(host.doCleanups)
@@ -34,7 +38,7 @@ class AnnualUiTests(unittest.TestCase):
                     self.preview_requests.append(payload)
                 if action=='state':
                     data=svc.state()
-                    return {'result':{k:data[k] for k in ('plugins','session_scope','annual_enabled','tasks')}}
+                    return {'result':{k:data[k] for k in ('plugins','plus','session_scope','annual_enabled','group_annual_enabled','tasks')}}
                 return {'result':svc.call(action,payload)}
             except Exception as error:
                 return {'error':str(error)}
@@ -47,7 +51,7 @@ class AnnualUiTests(unittest.TestCase):
               Object.assign(s.result,(await window.invokeAnnual('state',{})).result)
               return s
             }
-            if(action.startsWith('annual_')||action.startsWith('plugin_')||action==='sessions'||action==='qce_preview'||(action==='settings'&&'annual_enabled' in payload))return window.invokeAnnual(action,payload)
+            if(action.startsWith('annual_')||action.startsWith('plugin_')||action==='sessions'||action==='qce_preview'||(action==='settings'&&('annual_enabled' in payload||'group_annual_enabled' in payload)))return window.invokeAnnual(action,payload)
             return old(action,payload)
           }
         },{once:true})""")
@@ -62,6 +66,42 @@ class AnnualUiTests(unittest.TestCase):
         task=self.svc.state()['tasks'][0]
         p.wait_for_function("id=>window.__exportActions.some(a=>a.action==='open_task_folder'&&a.payload.id===id)",arg=task['id'])
         self.assertEqual(self.svc.task_file(task['id']),file.resolve())
+
+    def verify_scene(self, tab, chapter):
+        article=tab.get_by_role('article',name=chapter,exact=True)
+        if chapter=='日历':
+            cells=article.locator('.calendar button')
+            cells.nth(14).drag_to(cells.nth(6),steps=8)
+            expect(article.locator('.date-title')).to_have_text('选中 9 天')
+            expect(article.locator('.range')).to_have_count(9)
+            article.get_by_role('button',name='回到最高峰').click()
+            expect(article.locator('.date-title')).to_have_text('年度高峰日')
+        elif chapter=='作息':
+            self.verify_clock(article)
+            article.locator('summary').click()
+            expect(article.locator('.heat i')).to_have_count(168)
+        elif chapter=='构成':
+            book=article.locator('.studio-book')
+            book.click()
+            expect(book).to_have_attribute('aria-expanded','true')
+            article.locator('.studio-key').nth(1).click()
+            expect(article.locator('.studio-track:visible')).to_contain_text('字')
+        elif chapter=='印记':
+            article.get_by_role('button',name='预览全景海报').click()
+            expect(article.locator('canvas')).to_have_attribute('width','1080')
+            article.get_by_role('button',name='回到印记').click()
+            expect(article.locator('.keepsake')).to_be_visible()
+
+    def verify_clock(self, chapter):
+        day=chapter.get_by_role('button',name='周三',exact=True)
+        day.click()
+        expect(day).to_have_attribute('aria-pressed','true')
+        slider=chapter.get_by_role('slider',name='选择聊天时段')
+        slider.press('Home')
+        expect(chapter.locator('.vista')).to_have_attribute('data-sky','night')
+        slider.press('ArrowRight')
+        expect(slider).to_have_value('1')
+        expect(chapter).to_be_visible()
 
     def verify_export(self, mode, total):
         self.page.get_by_role('button',name='导出 HTML',exact=True).click()
@@ -94,6 +134,7 @@ class AnnualUiTests(unittest.TestCase):
                 chapter.click()
                 expect(tab.get_by_role('article',name=title)).to_be_visible()
                 expect(tab.locator('[data-do="export"],[data-do="preview"],[data-do^="dual:"],[data-do="dayPreview"]')).to_have_count(0)
+                self.verify_scene(tab,title)
                 self.assertTrue(tab.locator('article').evaluate('el=>el.scrollWidth<=el.clientWidth+1'),title)
             tab.get_by_role('button',name='再看一遍').click()
             expect(tab.locator('article .big')).to_have_text(total)
@@ -192,4 +233,65 @@ class AnnualUiTests(unittest.TestCase):
         for file in (self.dir/'out').iterdir():
             expect(p.get_by_text(file.name,exact=True)).to_be_visible()
         expect(p.get_by_title('打开文件位置',exact=True)).to_have_count(3)
+        self.assertFalse(self.errors)
+
+
+    def test_group_recap(self):
+        p = self.page
+        p.set_default_timeout(5500)
+        button = lambda label: p.get_by_role('button', name=label, exact=True)
+        p.locator('#nav-plugins').click()
+        card = p.get_by_role('region', name='群聊年报', exact=True)
+        toggle = card.get_by_role('switch')
+        expect(toggle).not_to_be_checked()
+        toggle.click()
+        expect(toggle).to_be_checked()
+        p.reload()
+        p.locator('#nav-annual').click()
+        expect(button('生成个人年报')).to_have_count(0)
+        button('选择群聊').click()
+        dialog = p.get_by_role('dialog', name='选择群聊')
+        dialog.get_by_role('textbox').fill('周末')
+        dialog.get_by_role('button', name='周末出走计划 demo_design@chatroom').click()
+        button('生成群聊年报').click()
+        expect(p.locator('.pg-cover.on')).to_contain_text('周末出走计划')
+        p.locator('#nav-next').click()
+        expect(p.locator('.pg-volume.on')).to_contain_text('9')
+        p.keyboard.press('End')
+        expect(p.locator('.pg-ending.on')).to_be_visible()
+        button('预览').click()
+        preview = p.get_by_role('dialog', name='周末出走计划')
+        expect(preview).to_contain_text('9 条消息')
+        p.keyboard.press('Escape')
+        expect(preview).to_have_count(0)
+        button('导出 HTML').click()
+        file = self.dir/'out'/'2026年群聊年报 - 周末出走计划.html'
+        expect(p.get_by_text(file.name, exact=True)).to_be_visible()
+        self.verify_reveal(file)
+        context = p.context.browser.new_context(offline=True, viewport={'width':390,'height':760})
+        try:
+            tab = context.new_page()
+            tab.on('pageerror', lambda e:self.errors.append(str(e)))
+            tab.goto(file.as_uri())
+            expect(tab.locator('.pg-cover.on')).to_contain_text('周末出走计划')
+            expect(tab.locator('.group-host')).to_be_focused()
+            tab.keyboard.press('ArrowRight')
+            expect(tab.locator('.pg-volume.on')).to_be_visible()
+            self.assertTrue(tab.locator('.pg-volume').evaluate('el=>el.scrollWidth<=el.clientWidth+1'))
+            for _ in range(8):
+                if tab.locator('.pg-rhythm.on').count():
+                    break
+                tab.locator('#nav-next').click()
+            self.verify_clock(tab.locator('.pg-rhythm.on'))
+        finally:
+            context.close()
+        p.locator('#nav-plugins').click()
+        p.get_by_role('switch', name='启用个人与双人年报').click()
+        p.locator('#nav-annual').click()
+        button('生成个人年报').click()
+        button('常聊').click()
+        p.get_by_role('article').get_by_role('button', name='群聊年报', exact=True).first.click()
+        expect(p.locator('.pg-cover.on')).to_be_visible()
+        button('返回').click()
+        expect(p.get_by_role('article', name='常聊')).to_be_visible()
         self.assertFalse(self.errors)

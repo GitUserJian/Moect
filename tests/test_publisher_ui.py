@@ -65,7 +65,7 @@ class PublisherUiTests(unittest.TestCase):
               if(payload.kind==='plugin_review'){
                 const row=p.reviews.find(r=>r.number===payload.number);
                 p.checked={...row,revision:p.revision,name:row.title,description:'更新了 worker.py\n模型文件无变化',
-                           licenseText:'请核对运行库和许可证。',size:100,sha256:'a'.repeat(64)};
+                           licenseText:'请核对运行库和许可证。',size:100,sha256:'a'.repeat(64),...p.checkedFixture};
               }
               state.job={status:'done',kind:payload.kind,id:'job-'+window.__starts.length,label:'已处理测试请求'};
               result=state;
@@ -95,6 +95,32 @@ class PublisherUiTests(unittest.TestCase):
         self.assertEqual(page.evaluate('window.__starts'), [
             {'kind':'plugin_updates','auto':True}, {'kind':'plugins_refresh'}, {'kind':'plugin_updates'}])
 
+    def test_recipe_review_displays_permissions_and_inert_text(self):
+        row = dict(id='sea-aid', author='demo', status='pending', title='阅读助手', number=81,
+                   version='1.0.0', type='other', token='new-recipe', permissions='无')
+        recipe = json.dumps(dict(instructions='<img src=x onerror=alert(1)>', tasks=[['提炼','请列出结论']]),
+                            ensure_ascii=False, indent=2)
+        checked = dict(hostPermissions=['所选聊天', '确认后调用模型'], type='assistant', recipeText=recipe)
+        page = self.page(plugins=dict(loaded=True, revision=4, updateCheckedAt='2026-12-23T07:00:00Z',
+                                      reviews=[row], checkedFixture=checked))
+        page.locator('.pub-sidebar').get_by_role('button', name='插件管理', exact=True).click()
+        plugins = page.locator('.pub-plugins')
+        plugins.get_by_role('button', name='校验并预览', exact=True).click()
+        proof = plugins.locator('.pp-proof')
+        expect(proof).to_contain_text('AI 助手（assistant） · 可用权限 · 所选聊天、确认后调用模型')
+        preview = proof.locator('details[open] pre')
+        expect(preview).to_be_visible()
+        self.assertEqual(preview.text_content(), recipe)
+        self.assertEqual(preview.locator('img').count(), 0)
+        self.assertEqual(proof.locator('.pp-swatches').count(), 0)
+        plugins.get_by_role('button', name='审核通过并上架', exact=True).click()
+        dialog = plugins.get_by_role('dialog')
+        expect(dialog).to_contain_text('确认后调用模型')
+        dialog.get_by_role('button',name='确认上架',exact=True).click()
+        page.wait_for_function("()=>window.__starts.length===2")
+        self.assertEqual(page.evaluate('window.__starts.at(-1)'), dict(
+            kind='plugin_publish', number=81, token='new-recipe', revision=4, sha256='a'*64))
+
     def test_plugin_version_review_links_and_voice_preview(self):
         release = 'https://github.com/demo/voice/releases/tag/v1.1.0'
         voice = dict(id='sensevoice', author='demo', status='pending', title='语音转文字', number='release:sensevoice',
@@ -103,7 +129,8 @@ class PublisherUiTests(unittest.TestCase):
         current = dict(name='语音转文字',version='1.0.0',size=107,sha256='a'*64,withdrawn=False)
         page = self.page(plugins=dict(loaded=True, revision=9, updateCheckedAt='2026-12-23T07:00:00Z',
             reviews=[theme,voice],officials=[dict(current,id='sensevoice',bundledVersion='1.0.0',canWithdraw=True)],
-            entries=[dict(current,id='mist',name='雾蓝'),dict(current,id='old',name='旧主题',withdrawn=True)],
+            entries=[dict(current,id='mist',name='雾蓝',type='theme'),
+                     dict(current,id='old',name='旧主题',type='theme',withdrawn=True)],
             history=[dict(voice,at='2026-12-22T00:00:00Z',action='已审核')]))
         page.set_viewport_size({'width':1000, 'height':680})
         page.locator('.pub-sidebar').get_by_role('button',name='插件管理',exact=True).click()

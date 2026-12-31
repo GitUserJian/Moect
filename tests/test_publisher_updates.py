@@ -44,6 +44,8 @@ class Updates(unittest.TestCase):
             z.writestr(prefix, b'')
             z.writestr(prefix+'plugin.json', json.dumps(self.theme).encode())
             z.writestr(prefix+'LICENSE', b'MIT')
+            if self.theme['type'] != 'theme':
+                z.writestr(prefix+'content.json', json.dumps(self.recipe).encode())
 
     def scan(self, **kw):
         state = self.run_job('plugin_updates', **kw)
@@ -103,6 +105,43 @@ class Updates(unittest.TestCase):
         self.assertFalse(updated['updateVersion'])
         self.assertTrue(all(urlsplit(url).hostname=='updates.motanseat.asia' for url in received))
         self.run_job('plugin_publish',fail=True,**proof)
+
+    def test_recipe_release_rechecks_all_files_and_keeps_one_listing(self):
+        fixtures.PublisherPluginTests.use_recipe(self)
+        self.run_job('plugin_publish', **self.prepare())
+        previous = self.origin.copy()
+        self.github.reset_mock()
+        self.issue['body'] = self.issue['body'].replace('1.0.0','1.1.0').replace('a'*40,'b'*40)
+        self.theme['version'] = '1.1.0'
+        self.run_job('plugins_refresh')
+        row = self.scan(id='sea-aid')
+        self.assertEqual((row['number'], row['type']), (76, 'other'))
+        self.assertEqual(len(self.svc.status()['plugins']['reviews']), 1)
+        with patch.dict(self.theme, type='knowledge'):
+            self.run_job('plugin_review', fail=True, **self.review)
+        proof = self.prepare()
+        def mismatched(*args):
+            with patch.dict(self.recipe, instructions='与提交的版本不同'):
+                self.source_zip(*args)
+        self.src.side_effect = mismatched
+        self.run_job('plugin_publish', fail=True, **proof)
+        self.assertEqual(self.origin, previous)
+        self.github.assert_not_called()
+        self.src.side_effect = self.source_zip
+        state = self.run_job('plugin_publish', **self.prepare())
+        entry, = [e for e in state['entries'] if e['id']=='sea-aid']
+        self.assertEqual((entry['version'], entry['type']), ('1.1.0', 'assistant'))
+        self.assertFalse(any(r.get('releaseUrl') for r in state['reviews']))
+
+    def test_wrong_issue_category_does_not_mask_release_verification(self):
+        self.issue['body'] = self.issue['body'].replace('配色主题','功能类型').replace('1.0.0','1.1.0').replace('a'*40,'b'*40)
+        self.run_job('plugins_refresh')
+        row = self.scan()
+        self.assertEqual((row['number'], row['type']), ('release:sea-mist', 'theme'))
+        issue, = [r for r in self.svc.status()['plugins']['reviews'] if r['number']==76]
+        self.run_job('plugin_review', fail=True, number=76, token=issue['token'])
+        self.prepare()
+        self.src.assert_called_once()
 
     def test_issue_and_release_share_one_review_and_detect_retag(self):
         self.issue['body']=self.issue['body'].replace('1.0.0','1.1.0').replace('a'*40,'b'*40)

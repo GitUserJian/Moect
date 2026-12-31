@@ -14,7 +14,9 @@ sys.path.insert(0, str(ROOT))
 from core.online_protocol import sign_feed, version
 from core.paths import is_link
 from core.plugin_catalog import CATALOG_PATH, MAX_CATALOG, parse_catalog, receipt_data, release_reference, validate_repo, read_theme_receipt, theme_spec
-from core.plugin_spec import MAX_LICENSE, MAX_THEME, validate_license, validate_theme
+from core.plugin_spec import MAX_LICENSE, MAX_THEME, validate_license
+from core.plugin_catalog import MAX_RECIPE, MAX_ZIP, PUBLIC_RECIPES, public_manifest, encode_catalog
+from core.plugin_contract import validate_recipe
 from core.publisher_cloud import CloudflareR2, NoRedirect
 from core.publisher_github import publish_plugin
 from core.publisher_paths import author_root
@@ -32,7 +34,17 @@ def build_package(repo, commit, key, number, output):
             if response.status != 200:
                 raise ValueError(f'未能读取完整的 {name}。')
             files[name] = response.read(limit + 1)
-    theme = validate_theme(files['plugin.json'])
+    theme = public_manifest(files['plugin.json'])
+    if theme['type'] in PUBLIC_RECIPES:
+        url = f'https://raw.githubusercontent.com/{repo}/{commit}/content.json'
+        with opener.open(url, timeout=15) as response:
+            if response.status != 200:
+                raise ValueError('缺少插件配置 content.json。')
+            raw=response.read(MAX_RECIPE+1)
+        if len(raw)>MAX_RECIPE:
+            raise ValueError('插件配置不能超过 32 KiB。')
+        validate_recipe(theme['type'],raw)
+        files['content.json']=raw
     validate_license(files['LICENSE'])
     if (theme['id'], theme['version']) != (key, number):
         raise ValueError('提交中的插件 ID 或版本与审核记录不一致。')
@@ -44,6 +56,8 @@ def build_package(repo, commit, key, number, output):
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data)
     package = buffer.getvalue()
+    if len(package)>MAX_ZIP:
+        raise ValueError('插件包过大。')
     path = Path(output) / f'Moect-{key}-{number}.zip'
     path.parent.mkdir(exist_ok=True, parents=True)
     try:
@@ -67,6 +81,8 @@ def check_version(entries, theme, repo):
     if not old and any(record['repo'].lower() == repo.lower() for record in entries.values()):
         raise ValueError('此仓库已关联其他插件 ID。升级请沿用首次上架时的 ID。')
     if old:
+        if old['theme'].get('type')!=theme.get('type',old['theme'].get('type')):
+            raise ValueError('同一插件不能更改功能类型。')
         if old['repo'].lower() != repo.lower():
             raise ValueError('插件 ID 已被其他仓库占用。')
         if version(theme['version']) <= version(old['theme']['version']):
@@ -95,6 +111,8 @@ def publish(client, public_key, private_key, *, init=False, withdraw=None, resto
             raise ValueError('插件状态已变化，请刷新后重新确认。')
         if restore is not None:
             spec = theme_spec(key, entries[key])
+            if spec.get('listingOnly'):
+                raise ValueError('请更新发布中心后再恢复该插件。')
             read_theme_receipt(spec['receipt'], key, public_key)
             name, size = next(package_parts(spec))
             blob = client.get(name, size)
@@ -113,11 +131,11 @@ def publish(client, public_key, private_key, *, init=False, withdraw=None, resto
         else:
             releases[key] = release_reference(entry, release_tag)
     revision = previous['revision'] + 1 if previous else 1
-    payload = dict(schema='moect-catalog-v1', revision=revision, plugins=entries)
+    payload = encode_catalog(entries, revision)
     if releases:
         payload['releases'] = releases
     raw = json.dumps(sign_feed(payload, private_key), separators=(',', ':')).encode()
-    parse_catalog(raw, public_key)
+    checked=parse_catalog(raw, public_key)
     if package or restore is not None:
         publish_plugin(key, theme_spec(key, entries[key]), path if package else None, progress)
     if progress:
@@ -136,11 +154,11 @@ def publish(client, public_key, private_key, *, init=False, withdraw=None, resto
         path = Path(folder)/'catalog-v1.json'
         path.write_bytes(raw)
         client.put(path, CATALOG_PATH, index=True, expected=hashlib.sha256(raw).hexdigest())
-    return payload
+    return checked
 
 
 def main():
-    parser = argparse.ArgumentParser(description='打包审核通过的配色插件。默认仅在本地构建。')
+    parser = argparse.ArgumentParser(description='打包审核通过的配色或功能插件。默认仅在本地构建。')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--repo', metavar='OWNER/REPO')
     mode.add_argument('--withdraw', metavar='ID', help='下架插件并保留其 ID 和版本记录')

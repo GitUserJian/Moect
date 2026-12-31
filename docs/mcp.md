@@ -50,9 +50,20 @@ Windows 版的 `MoectMCP.exe` 和 `Moect.exe` 共用同目录的 `_internal` 文
 
 跨会话分析的设计参考了 [rfdiosuao/moect-mcp](https://github.com/rfdiosuao/moect-mcp)，查询复用 Moect 现有的消息读取逻辑。
 
+## 年报、检索与导出
+
+- `annual_report` 支持个人、双人、群聊年报及群时间线，按插件页开关生效，返回统计数据。只有显式设置 `phrases=true` 才会在群年报里附上高频原话。
+- `discover_messages` 搜索文字、媒体或知识库。默认只查原文，指定 `list_local_models` 中的本机 Ollama 模型后，可用向量检索或生成带来源的回答。每页最多 30 条，普通搜索可用返回的 `cursor` 翻页。
+- `list_group_members` 获取成员和历史发言人。`list_collections` 读取分组，`contact_changes` 仅返回用户在当前账号主动开启的记录。缺少账号标识的本地备份无法确认这些历史信息的归属，MCP 不提供对应的跨次记录。
+- `list_exports` 查询任务，`inspect_export` 查看附件明细或校验归档。授权不完整的批量任务不会显示。年报等旧任务若缺少账号归属信息也会跳过。
+- `preview_redaction` 预览脱敏结果。`request_export` 默认脱敏，传入会话列表可批量导出。单群可指定成员，选择性导出可用 `read_messages` 的 `entry_id` 或 `discover_messages` 的 `id`，按会话分组放入 `entries`。
+- `request_collection_change` 申请修改分组，`request_task_action` 申请暂停或继续批量任务。使用 `--session` 限定会话时，这两个操作不可用。
+
+三种 `request_` 操作都要带上最近一次查询的 `revision`。保持 Moect 窗口打开，在右下角点「查看请求」核对后再确认。返回 `pending` 只表示已提交请求，两分钟内未确认就失效。导出使用本机设置的目录，客户端无法指定任意写入路径。完成后可重新查询任务或分组。
+
 ## 聊天内容的可见范围
 
-客户端按需启动 MCP，通过本地标准输入输出只读访问当前快照。默认可查询全部会话，包括在 Moect 界面中隐藏的会话。只想开放特定会话时，在 `args` 中为每个允许的会话添加一组 `"--session", "会话 ID"`。跨会话搜索和统计也遵守此限制。
+客户端按需启动 MCP，通过本地标准输入输出只读访问当前快照。仅查询当前账号未隐藏的会话。隐藏或恢复会话后，旧的 revision 和查询缓存失效。只想开放特定会话时，在 `args` 中为每个允许的会话添加一组 `"--session", "会话 ID"`。跨会话搜索和统计也遵守此限制。
 
 如果客户端使用在线模型，它可能会把读到的文本发给模型服务。请按聊天内容的敏感程度选择客户端和会话范围。
 

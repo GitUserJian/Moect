@@ -36,8 +36,10 @@ class PublisherPluginTests(unittest.TestCase):
         self.enterContext(patch.object(inbox, '_request', side_effect=lambda url, cap:
                                      [self.issue] if url.startswith('?') else self.issue))
         opener = self.enterContext(patch.object(community.urllib.request, 'build_opener'))
+        self.recipe = dict(instructions='只总结已选记录', tasks=[['提炼', '请列出结论']])
         opener.return_value.open.side_effect = lambda url, **kw: Body(
-            json.dumps(self.theme).encode() if url.endswith('plugin.json') else b'MIT')
+            json.dumps(self.theme).encode() if url.endswith('plugin.json') else
+            json.dumps(self.recipe).encode() if url.endswith('content.json') else b'MIT')
         snapshot = self.run_job('plugins_refresh')
         self.review = {k:snapshot['reviews'][0][k] for k in ('number', 'token')}
 
@@ -60,6 +62,69 @@ class PublisherPluginTests(unittest.TestCase):
         checked = self.run_job('plugin_review', **self.review)['checked']
         self.assertEqual(checked['licenseText'], 'MIT')
         return {k:checked[k] for k in ('number','token','sha256','revision')}
+
+    def use_recipe(self, kind='assistant'):
+        self.theme = dict(id='sea-aid', version='1.0.0', description='仅从所选内容生成摘要',
+                          name='阅读助手', type=kind)
+        self.issue['body'] = self.issue['body'].replace('sea-mist','sea-aid').replace('配色主题','功能类型')
+        row, = self.run_job('plugins_refresh')['reviews']
+        self.assertEqual((row['type'], row['status']), ('other', 'pending'))
+        self.review = {k:row[k] for k in ('number','token')}
+
+    def test_recipe_review_shows_host_permissions_and_signed_files_only(self):
+        self.use_recipe('knowledge')
+        self.recipe['instructions'] = '<script>alert(1)</script>\u202e请复核'
+        checked = self.run_job('plugin_review', **self.review)['checked']
+        self.assertEqual(checked['hostPermissions'], ['所选聊天', '本地检索', '确认后调用模型'])
+        self.assertEqual(checked['type'], 'knowledge')
+        self.assertNotIn('\u202e', checked['recipeText'])
+        self.assertEqual(json.loads(checked['recipeText']), self.recipe)
+        proof = {k:checked[k] for k in ('number','token','sha256','revision')}
+        state = self.run_job('plugin_publish', **proof)
+        entry, = state['entries']
+        self.assertEqual(entry['hostPermissions'], checked['hostPermissions'])
+        self.assertEqual(entry['type'], 'knowledge')
+        self.assertNotIn('recipeText', entry)
+        self.assertNotIn('recipeText', state['history'][0])
+        self.assertNotIn(b'hostPermissions', self.origin[CATALOG_PATH])
+        spec = self.github.call_args.args[1]
+        self.assertEqual(set(spec['files']), {'content.json', 'plugin.json', 'LICENSE'})
+        version = dict(id='sea-aid', version='1.0.0')
+        self.run_job('plugin_withdraw', **version, revision=2)
+        with patch.object(desk.candidates, 'PUBLIC_RECIPES', frozenset()):
+            blocked = self.run_job('plugin_restore', **version, revision=3, fail=True)
+            self.assertTrue(blocked['entries'][0]['withdrawn'])
+        state = self.run_job('plugin_restore', **version, revision=3)
+        self.assertEqual(state['entries'][0]['type'], 'knowledge')
+        self.assertFalse(state['entries'][0]['withdrawn'])
+
+    def test_recipe_rebuilt_at_publish_and_no_arbitrary_handlers(self):
+        self.use_recipe()
+        before = self.origin.copy()
+        for kind in ('voice', 'media', 'reply', 'custom'):
+            with patch.dict(self.theme, type=kind):
+                self.run_job('plugin_review', fail=True, **self.review)
+        with patch.dict(self.recipe, command='unsupported'):
+            self.run_job('plugin_review', fail=True, **self.review)
+        proof = self.prepare()
+        self.recipe['tasks'][0][1] = '已更改的任务'
+        state = self.run_job('plugin_publish', fail=True, **proof)
+        self.assertIsNone(state['checked'])
+        self.assertEqual(self.origin, before)
+        self.github.assert_not_called()
+
+    def test_submission_categories_cannot_be_swapped(self):
+        before = self.origin.copy()
+        original = self.theme
+        self.theme = {k:v for k,v in original.items() if k not in ('light', 'dark')}
+        self.theme['type'] = 'assistant'
+        self.run_job('plugin_review', fail=True, **self.review)
+        self.theme = original
+        self.issue['body'] = self.issue['body'].replace('配色主题', '功能类型')
+        row, = self.run_job('plugins_refresh')['reviews']
+        self.run_job('plugin_review', fail=True, number=row['number'], token=row['token'])
+        self.assertEqual(self.origin, before)
+        self.github.assert_not_called()
 
     def test_full_review_publish_withdraw_restore(self):
         proof = self.prepare()

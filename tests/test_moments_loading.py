@@ -208,9 +208,10 @@ class SocialExportTests(unittest.TestCase):
 
     def test_shared_picker_uses_draft_until_commit_and_validates_minute_order(self):
         script='''const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');let Picker;
-class Base{constructor(){this.attrs={};this.events=[];this.isConnected=false;}attachShadow(){return {}}setAttribute(k,v){this.attrs[k]=v;}dispatchEvent(e){this.events.push(e);}}
+class Base{constructor(){this.attrs={};this.events=[];this.isConnected=false;}attachShadow(){return {}}hasAttribute(k){return Object.hasOwn(this.attrs,k);}setAttribute(k,v){this.attrs[k]=v;}dispatchEvent(e){this.events.push(e);}}
 vm.runInNewContext(fs.readFileSync('ui/date-range-picker.js','utf8'),{HTMLElement:Base,customElements:{get:()=>null,define:(name,type)=>Picker=type},CustomEvent:class{constructor(name,options){this.name=name;Object.assign(this,options);}}});
-const p=new Picker();let closed=0;p.q=()=>({close:()=>closed++});p.s='2026-11-01T12:00';p.e='2026-11-01T12:01';assert.equal(p.valid(),true);assert.equal(p.events.length,0);p.e='2026-11-01T11:59';assert.equal(p.valid(),false);p.e='2026-11-01T12:01';p.commit(p.s,p.e);assert.equal(p.events.length,1);assert.equal(closed,1);assert.deepEqual(JSON.parse(JSON.stringify(p.events[0].detail)),{start:'2026-11-01T12:00',end:'2026-11-01T12:01'});'''
+const p=new Picker();let closed=0;p.q=()=>({close:()=>closed++});p.s='2026-11-01T12:00';p.e='2026-11-01T12:01';assert.equal(p.valid(),true);assert.equal(p.events.length,0);p.e='2026-11-01T11:59';assert.equal(p.valid(),false);p.e='2026-11-01T12:01';p.commit(p.s,p.e);assert.equal(p.events.length,1);assert.equal(closed,1);assert.deepEqual(JSON.parse(JSON.stringify(p.events[0].detail)),{start:'2026-11-01T12:00',end:'2026-11-01T12:01'});
+p.e='';assert.equal(p.valid(),false);p.setAttribute('start-only','');assert.equal(p.valid(),true);p.s='';assert.equal(p.valid(),false);'''
         result=subprocess.run(['node'],input=script,text=True,encoding='utf-8',capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
 
