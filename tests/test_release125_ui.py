@@ -1987,6 +1987,85 @@ class Release125UiTests(unittest.TestCase):
         expect(page.get_by_role('dialog', name='软件更新')).to_be_visible()
         self.assertEqual(errors, [])
 
+    def test_restore_cache_in_connect_dialog_keeps_selected_account(self):
+        page, errors = self.app(viewport={'width':1000,'height':660})
+        page.evaluate("""() => {
+          const invoke=window.pywebview.api.invoke;
+          window.__resets=0;
+          window.pywebview.api.invoke=async (action,payload)=>{
+            if(action==='detect')return {result:{running:true,accounts:[
+              {id:'one', name:'First', wxid:'one',connected:true},
+              {id:'two', name:'Second', wxid:'two'}]}};
+            if(action==='connect'){
+              if(!window.__resets) throw new Error('缓存目录的归属标记已丢失。');
+              window.__connectedAccount=payload.accountId;
+              return {result:{job:'synthetic-connect'}};
+            }
+            if(action==='storage_reset')window.__resets++;
+            if(action==='state'||action==='storage_reset'){
+              const {result}=await invoke('state');
+              return {result:{...result,storage_warning:window.__resets?'':'缓存目录的归属标记已丢失。',
+                library:window.__resets?null:result.library}};
+            }
+            return invoke(action,payload);
+          };
+        }""")
+        page.get_by_role('button',name='连接微信',exact=True).click()
+        dialog=page.get_by_role('dialog',name='连接微信',exact=True)
+        selected=dialog.get_by_role('radio',name=re.compile('Second'))
+        selected.check()
+        connect=dialog.get_by_role('button',name='连接并整理',exact=True)
+        connect.click()
+        restore=dialog.get_by_role('button',name='恢复默认缓存位置',exact=True)
+        expect(restore).to_be_in_viewport(ratio=1)
+        expect(connect).to_be_in_viewport(ratio=1)
+        expect(dialog.get_by_role('alert')).to_contain_text('归属标记')
+        restore.click()
+        confirmation=page.get_by_role('dialog',name='恢复默认缓存位置',exact=True)
+        confirmation.get_by_role('button',name='取消',exact=True).click()
+        expect(confirmation).to_be_hidden()
+        expect(selected).to_be_checked()
+        self.assertEqual(page.evaluate('window.__resets'),0)
+        restore.click()
+        confirmation.get_by_role('button',name='恢复默认位置',exact=True).click()
+        expect(confirmation).to_be_hidden()
+        expect(restore).to_have_count(0)
+        expect(dialog.get_by_role('alert')).to_have_count(0)
+        expect(selected).to_be_checked()
+        expect(dialog.get_by_role('button',name='退出登录',exact=True)).to_have_count(0)
+        self.assertEqual(page.evaluate('window.__resets'),1)
+        connect.click()
+        page.wait_for_function("() => window.__connectedAccount==='two'")
+        self.assertEqual(errors, [])
+
+    def test_storage_settings_recheck_clears_stale_warning_without_reset(self):
+        page, errors = self.app()
+        page.evaluate("""() => {
+          const invoke=window.pywebview.api.invoke;
+          window.__restored=false;
+          window.pywebview.api.invoke=async (action,payload)=>{
+            const reply=await invoke(action,payload);
+            const warning=window.__restored?'':'找不到原缓存目录。';
+            if(action==='state')return {result:{...reply.result,storage_warning:warning}};
+            if(action==='storage_info'&&warning)
+              return {result:{warning,unavailable_path:'F:/Earlier/MoectData',bytes:0,incomplete:true,roots:[]}};
+            return reply;
+          }
+        }""")
+        page.locator('#nav-settings').click()
+        card=page.locator('section.settings-card').filter(has=page.get_by_role('heading',name='缓存与存储',exact=True))
+        expect(card.get_by_role('alert')).to_contain_text('F:/Earlier/MoectData')
+        expect(card.get_by_role('button',name='清理过期快照与缓存',exact=True)).to_be_disabled()
+        expect(card.get_by_text('D:/Synthetic cache',exact=True)).to_have_count(0)
+        page.evaluate('window.__restored=true')
+        card.get_by_role('button',name='重新检查缓存',exact=True).click()
+        expect(card.get_by_role('alert')).to_have_count(0)
+        expect(card.get_by_role('button',name='恢复默认缓存位置',exact=True)).to_have_count(0)
+        expect(card.get_by_text('D:/Synthetic cache',exact=True)).to_be_visible()
+        expect(card.get_by_role('button',name='更改缓存位置',exact=True)).to_be_enabled()
+        self.assertFalse(page.evaluate("window.__calls.includes('storage_reset')"))
+        self.assertEqual(errors, [])
+
     def test_connection_dialog_scrolls_accounts_and_keeps_actions_visible(self):
         page, errors = self.app(viewport={'width':1062,'height':680})
         page.evaluate('''() => {

@@ -187,6 +187,278 @@ class PartialSnapshotTests(unittest.TestCase):
         storage.discard_pending_snapshot(self.service, pending, lambda: None)
         self.assertFalse(path.exists())
 
+    def test_listed_initialized_shard_preserves_all_chats_through_restart_and_growth(self):
+        from wx4.reader import Wx4Data
+        table = Wx4Data.msg_table_for(SESSION)
+        first = self.bad.with_name('message_0.db')
+        # A real message_0 can have a different catalog and no TimeStamp table.
+        with closing(sqlite3.connect(first)) as db, db, closing(sqlite3.connect(self.bad)) as other:
+            db.executemany(f'INSERT INTO "{table}" VALUES(?,?,?,?,?,?,?,?,?)',
+                           other.execute(f'SELECT * FROM "{table}"'))
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.executescript('CREATE TABLE TimeStamp (id INTEGER PRIMARY KEY, stamp INTEGER);'
+                             'INSERT INTO TimeStamp VALUES (1, 42);'
+                             'CREATE TABLE wcdb_builtin_compression_record (name TEXT UNIQUE);'
+                             'INSERT INTO wcdb_builtin_compression_record VALUES ("init");')
+        original = self.bad.read_bytes()
+        sources = ['message/message_0.db', 'message/message_1.db', 'message/media_0.db']
+        job = self.service._new_job('connect', 'synthetic')
+        sessions = self.service._inspect_snapshot(job, self.lib, lambda: None, iter(sources))
+        self.assertEqual(len(sessions), 1)
+        self.assertNotIn('excluded_shards', self.lib)
+        self.assertEqual(len(self.lib['listed_shards']), 2)
+        self.service._update(job, status='completed')
+        self.service._switch_archive(self.lib)
+        self.service.shutdown()
+        reopened = Service(Path('ui'), self.root/'state')
+        self.addCleanup(reopened.shutdown)
+        self.assertEqual(reopened.state()['library']['partial_shards'], 0)
+        with reopened.read_archive() as archive:
+            self.assertEqual(len(list(archive.messages(SESSION))), 12)
+        self.assertEqual(self.bad.read_bytes(), original)
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.execute(f'CREATE TABLE "{table}" (local_id,create_time,message_content)')
+            db.execute(f'INSERT INTO "{table}" VALUES (13,1800000004,"new")')
+        with self.assertRaisesRegex(ValueError, '已改变'):
+            reopened.archive().close()
+        current = {k:self.lib[k] for k in ('name','root','wxid','account_dir')}
+        new_job = reopened._new_job('connect', 'synthetic')
+        reopened._inspect_snapshot(new_job, current, lambda: None, sources)
+        self.assertNotIn('listed_shards', current)
+        self.assertNotIn('excluded_shards', current)
+        with closing(Archive(current)) as archive:
+            self.assertEqual(len(list(archive.messages(SESSION))), 13)
+
+    def test_partial_reconnect_keeps_previously_used_shard_until_recovered(self):
+        self.service.library.update(account_dir=self.lib['account_dir'])
+        account = self.lib['account_dir']
+        def refresh(service, folder, mode, owner=account):
+            library = fixture(self.root/folder, count=12)
+            library['account_dir'] = owner
+            path = Path(library['root'])/'message'/'message_1.db'
+            sources = ['message/message_0.db', 'message/message_1.db']
+            if mode == 'missing':
+                path.unlink()
+                sources.pop()
+            elif mode == 'damaged':
+                path.write_bytes(b'broken')
+            elif mode == 'mapping':
+                path.unlink()
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute('CREATE TABLE Name2Id (user_name TEXT)')
+            elif mode != 'complete':
+                path.unlink()
+                if mode == 'renamed':
+                    path = path.with_name('message_1 (copy).db')
+                    sources[-1] = 'message/' + path.name
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.executescript('CREATE TABLE TimeStamp (id INTEGER); INSERT INTO TimeStamp VALUES (42);')
+            job = service._new_job('connect', 'synthetic')
+            service._run(job, lambda: service._inspect_snapshot(job, library, lambda: None, iter(sources)))
+            return job, library
+
+        job, _ = refresh(self.service, 'first', 'init')
+        self.assertEqual(job['diagnostic']['previously_used_shards'], 1)
+        self.service.open_partial(job['id'])
+        self.service.shutdown()
+        reopened = Service(Path('ui'), self.root/'state')
+        self.addCleanup(reopened.shutdown)
+        for mode in ('init', 'damaged', 'missing', 'renamed', 'mapping', 'init-again'):
+            with self.subTest(mode=mode):
+                job, _ = refresh(reopened, mode, mode)
+                self.assertEqual(job.get('error_code'), 'partial_snapshot')
+                reopened.open_partial(job['id'])
+                self.assertEqual(reopened.state()['library']['partial_shards'], 1)
+                with reopened.read_archive() as archive:
+                    self.assertEqual(archive.message_count(SESSION, {}), 6)
+                with self.assertRaises(ValueError):
+                    reopened.preview_incremental(folder=self.root)
+        job, _ = refresh(reopened, 'different', 'init', str(self.root/'other-account'))
+        self.assertEqual(job['status'], 'completed', job['detail'])
+        job, recovered = refresh(reopened, 'recovered', 'complete')
+        self.assertEqual(job['status'], 'completed', job['detail'])
+        self.assertEqual(recovered['used_shards'], recovered['message_files'])
+        reopened._switch_archive(recovered)
+        self.assertEqual(reopened.state()['library']['partial_shards'], 0)
+        with reopened.read_archive() as archive:
+            self.assertEqual(archive.message_count(SESSION, {}), 12)
+
+    def test_legacy_partial_only_preserves_evidence_from_a_live_inventory(self):
+        previous = self.service.library
+        old = str(Path('message/message_1.db'))
+        previous.update(account_dir=self.lib['account_dir'], excluded_shards=[old],
+                        message_files=[str(Path('message/message_0.db'))])
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.executescript('CREATE TABLE TimeStamp (id INTEGER); INSERT INTO TimeStamp VALUES (42);')
+        sources = ['message/message_0.db', 'message/message_1.db']
+        for listed in (True, False):
+            if listed:
+                previous['listed_shards'] = sources
+            else:
+                previous.pop('listed_shards')
+            job = self.service._new_job('connect', 'synthetic')
+            self.service._run(job, lambda: self.service._inspect_snapshot(job, self.lib.copy(), lambda: None, sources))
+            if listed:
+                self.assertEqual(job.get('error_code'), 'partial_snapshot')
+            else:
+                self.assertEqual(job['status'], 'completed', job['detail'])
+
+    def test_live_refresh_checks_previously_populated_shards_even_when_not_in_inventory(self):
+        from wx4.reader import Wx4Data
+        table = Wx4Data.msg_table_for(SESSION)
+        sources = ['message/message_0.db', 'message/message_1.db', 'message/biz_message_0.db']
+
+        def inspect(name, filename=None, mode=None):
+            lib = fixture(self.root/name, count=12)
+            lib['account_dir'] = self.lib['account_dir']
+            folder = Path(lib['root'])/'message'
+            (folder/'biz_message_0.db').write_bytes((folder/'message_1.db').read_bytes())
+            if filename:
+                path = folder/filename
+                if mode == 'empty':
+                    with closing(sqlite3.connect(path)) as db, db:
+                        db.execute(f'DELETE FROM "{table}"')
+                else:
+                    path.unlink()
+                    if mode != 'missing':
+                        with closing(sqlite3.connect(path)) as db, db:
+                            db.execute('CREATE TABLE TimeStamp (id INTEGER)' if mode == 'init'
+                                       else 'CREATE TABLE Name2Id (user_name TEXT)')
+            listed = [rel for rel in sources if (Path(lib['root'])/rel).is_file()]
+            job = self.service._new_job('connect', 'synthetic')
+            self.service._run(job, lambda: self.service._inspect_snapshot(job, lib, lambda: None, listed))
+            return job, lib
+
+        job, original = inspect('complete')
+        self.assertEqual(job['status'], 'completed', job['detail'])
+        self.service._switch_archive(original)
+        for filename in ('message_1.db', 'biz_message_0.db'):
+            for mode in ('init', 'missing', 'empty', 'mapping'):
+                with self.subTest(filename=filename, mode=mode):
+                    job, lib = inspect(filename + mode, filename, mode)
+                    self.assertEqual(job.get('error_code'), 'partial_snapshot')
+                    self.assertEqual(self.service.library, original)
+                    self.assertEqual(lib['excluded_shards'], [str(Path('message')/filename)])
+                    self.assertEqual(lib['used_shards'], original['used_shards'])
+                    reason = 'missing' if mode == 'missing' else 'previously_used'
+                    self.assertEqual(job['diagnostic'][reason + '_shards'], 1)
+
+    def test_unused_mapping_can_vanish_without_reopening_previous_snapshot(self):
+        sources = ['message/message_0.db', 'message/message_1.db']
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.execute('CREATE TABLE Name2Id (user_name TEXT)')
+        job = self.service._new_job('connect', 'synthetic')
+        self.service._inspect_snapshot(job, self.lib, lambda: None, sources)
+        self.assertEqual(self.lib['used_shards'], [str(Path(sources[0]))])
+        self.service._update(job, status='completed')
+        self.service._switch_archive(self.lib)
+        current = fixture(self.root/'clean', count=12)
+        current['account_dir'] = self.lib['account_dir']
+        (Path(current['root'])/sources[1]).unlink()
+        with patch('wx4.reader.Wx4Data.verified_empty_files',
+                          side_effect=AssertionError('do not rescan the old snapshot')):
+            job = self.service._new_job('connect', 'synthetic')
+            self.service._inspect_snapshot(job, current, lambda: None, sources[:1])
+        self.assertNotIn('excluded_shards', current)
+
+    def test_previous_mapping_only_is_not_mistaken_for_lost_chat_rows(self):
+        self.service.library.update(account_dir=self.lib['account_dir'])
+        with closing(sqlite3.connect(self.previous/'message'/'message_1.db')) as db, db:
+            table = db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'Msg_%'").fetchone()[0]
+            db.execute(f'DROP TABLE "{table}"')
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.execute('CREATE TABLE TimeStamp (id INTEGER)')
+        job = self.service._new_job('connect', 'synthetic')
+        sources = ['message/message_0.db','message/message_1.db']
+        rows = self.service._inspect_snapshot(job, self.lib, lambda:None, sources)
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn('excluded_shards', self.lib)
+
+    def test_listed_shard_still_blocks_unreadable_or_unverified_databases(self):
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.executescript('CREATE TABLE TimeStamp (id INTEGER); INSERT INTO TimeStamp VALUES(1);')
+            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name='TimeStamp'").fetchone()[0]
+            size = db.execute('PRAGMA page_size').fetchone()[0]
+        original = self.lib.copy()
+        sources = ['message/message_0.db','message/message_1.db']
+        def inspect_failure(expected, code):
+            lib = original.copy()
+            job = self.service._new_job('connect', 'synthetic')
+            self.service._run(job, lambda:self.service._inspect_snapshot(job,lib,lambda:None,expected))
+            self.assertEqual(job['status'], 'failed')
+            self.assertEqual(job['diagnostic'][code + '_shards'], 1)
+            self.assertEqual(self.service.library['root'], str(self.previous))
+        inspect_failure(sources[:1], 'metadata_only')
+        self.service.library.update(account_dir=self.lib['account_dir'])
+        inspect_failure(sources, 'previously_used')
+        with self.bad.open('r+b') as stream:
+            stream.seek((page-1)*size)
+            stream.write(bytes(size))
+        inspect_failure(sources, 'table_read')
+
+    def test_previous_nonempty_shard_is_not_replaced_by_a_blank_one(self):
+        self.service.library.update(account_dir=self.lib['account_dir'])
+        from wx4.reader import Wx4Data
+        with closing(sqlite3.connect(self.bad.with_name('message_0.db'))) as db, db:
+            db.execute('CREATE TABLE TimeStamp (id INTEGER)')
+            db.execute(f'CREATE TABLE "{Wx4Data.msg_table_for("empty")}" AS SELECT * FROM "{Wx4Data.msg_table_for(SESSION)}" WHERE 0')
+        with closing(sqlite3.connect(Path(self.lib['root'])/'session'/'session.db')) as db, db:
+            db.execute("INSERT INTO SessionTable (username) VALUES ('empty')")
+        self.bad.unlink()
+        with closing(sqlite3.connect(self.bad)) as db, db:
+            db.execute('CREATE TABLE TimeStamp (id INTEGER)')
+        job = self.inspect()
+        self.assertEqual(job['diagnostic']['metadata_only_shards'], 1)
+        self.assertIn('初始化表', job['detail'])
+        self.assertIn('查看 1 个会话', job['detail'])
+        self.assertIn('仅打开可用部分', self.service.public_task(job)['detail'])
+        self.service.open_partial(job['id'])
+        with self.service.read_archive() as archive:
+            self.assertEqual(archive.message_count(SESSION, {}), 6)
+        history = self.service.public_task(job)
+        self.assertNotIn('仅打开可用部分', history['detail'])
+        self.assertNotIn('can_open_partial', history)
+        self.assertIn('历史任务', history['detail'])
+
+    def test_old_task_does_not_offer_expired_partial_action(self):
+        original = 'message_1.db 含无法识别的消息表。共 1 个数据库异常，已保留原归档。'
+        detail = original + '可在任务页仅打开其余 60 个可用会话，部分记录会缺失。'
+        job = self.service._new_job('connect', 'synthetic', status='failed',
+                                    error_code='partial_snapshot', detail=detail)
+        item = self.service.public_task(job)
+        self.assertTrue(item['detail'].startswith(original))
+        self.assertNotIn('可在任务页', item['detail'])
+        self.assertNotIn('can_open_partial', item)
+        self.assertEqual(job['detail'], detail)
+
+    def test_schema_diagnostic_distinguishes_empty_unknown_and_bad_columns(self):
+        source = self.lib.copy()
+        for code, sql in (
+            ('no_tables', 'PRAGMA user_version=1'),
+            ('unknown_tables', 'CREATE TABLE secret_name(id)'),
+            ('missing_local_id', 'CREATE TABLE Msg_' + 'a'*32 + '(secret_name TEXT)'),
+            ('missing_create_time', 'CREATE TABLE Msg_' + 'a'*32 + '(local_id, secret_name)'),
+            ('missing_content', 'CREATE TABLE Msg_' + 'a'*32 + '(local_id, create_time, secret_name)'),
+        ):
+            with self.subTest(code=code):
+                # Each connection attempt constructs a new library without prior exclusions.
+                self.lib = source.copy()
+                self.bad.unlink()
+                with closing(sqlite3.connect(self.bad)) as db, db:
+                    db.execute(sql)
+                job = self.inspect()
+                report = Path(write_report(self.service, self.root, job['id'])['path']).read_text('utf-8')
+                counts = json.loads(report)['tasks'][0]['diagnostic']
+                self.assertEqual(counts[code + '_shards'], 1)
+                self.assertEqual(counts['schema_shards'], 1)
+                for word in ('message_1.db', 'secret_name', 'a'*32, str(self.root)):
+                    self.assertNotIn(word, report)
+
     def test_good_snapshot_needs_no_approval(self):
         job = self.service._new_job('connect', 'synthetic')
         self.assertEqual(len(self.service._inspect_snapshot(job, self.lib, lambda: None)), 1)

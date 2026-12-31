@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from .annual import AnnualReports, MAX_POSTER_URL
-from .data import Archive, MissingMessageDatabase, validate_root
+from .data import Archive, MissingMessageDatabase, validate_root, shard_problem
 from .demo import DemoArchive
 from .exporting import FORMATS, export_index, export_session, clean, export_folder_name, safe_name, time_span, unused_folder
 from .sqlite_export import arrange_sqlite_media, merge_sqlite_exports
@@ -41,9 +41,62 @@ from . import mcp_actions, incremental, mcp_refresh, storage, organizer, deliver
 from .sharing import prepare_sessions, preview_sample, sender_options, sender_matches
 from wx4 import WECHAT_TIME_ZONE
 from wx4.forward import build_forward
-from wx4.reader import Wx4Data
+from wx4.reader import Wx4Data, message_db_name
 
 SORT_FIELDS=('frequentExport','name','memberCount','id','lastActivity','exportedCount')
+
+
+def _shard_map(names):
+    # Use the same logical filename as validate_root, including timestamped copies.
+    return {path.with_name(name): str(path) for path in map(Path, names)
+            if (name := message_db_name(path.name))}
+
+
+def _check_shard_history(previous, library, data, problems):
+    """Compare only live snapshots of the same account, using logical filenames."""
+    if not library.get('account_dir'):
+        return
+    used = _shard_map(rel for rel in data.message_files if rel not in data.empty_message_files)
+    if previous and previous.get('account_dir') and Path(previous['account_dir']) == Path(library['account_dir']):
+        if 'used_shards' in previous:
+            known = _shard_map(previous['used_shards'])
+        else:
+            # Legacy snapshots also listed empty mappings. Only open the old snapshot
+            # when a previously listed shard has disappeared or is no longer populated.
+            known = _shard_map(previous.get('message_files', ()))
+            missing = known.keys() - used.keys()
+            if previous.get('excluded_shards'):
+                listed = _shard_map(previous.get('listed_shards', ()))
+                known.update((key, rel) for key, rel in _shard_map(previous['excluded_shards']).items()
+                             if key in listed)
+            elif missing and previous.get('root') != library['root']:
+                try:
+                    with closing(Archive(previous)) as old:
+                        empty = old.data.verified_empty_files({known[key] for key in missing})
+                    for key in _shard_map(empty):
+                        known.pop(key)
+                except (OSError, ValueError, sqlite3.Error):
+                    pass  # An unreadable old archive cannot establish that a shard was empty.
+        rejected = _shard_map(problems)
+        empty = _shard_map(data.empty_message_files)
+        for key in sorted(known.keys() - used.keys()):
+            rel = rejected.get(key) or empty.get(key) or known[key]
+            problems.setdefault(rel, 'previously_used' if key in empty else 'missing')
+            used[key] = rel
+    # Keep the evidence separate from the physically readable files. Never infer
+    # prior content from an exclusion or carry it over to another account.
+    library['used_shards'] = sorted(used.values())
+
+
+def _shard_counts(problems):
+    counts = Counter(problems.values())
+    # Keep the summary used by older diagnostic readers.
+    schema = sum(n for k, n in counts.items() if k not in ('missing', 'unreadable'))
+    if schema:
+        counts['schema'] = schema
+    if counts['previously_used']:
+        counts['metadata_only'] += counts['previously_used']
+    return {key + '_shards': n for key, n in counts.items()}
 
 
 @dataclass(frozen=True)
@@ -256,7 +309,7 @@ class Service:
             for field in ('wxid','account_dir','assets_root','media_dir','assets_revision','media_revision','finder_account','backup_id'):
                 if field in library and not isinstance(library[field], str):
                     library.pop(field)
-            for field in ('excluded_shards', 'message_files'):
+            for field in ('excluded_shards', 'message_files', 'listed_shards', 'used_shards'):
                 paths = library.get(field)
                 if not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths):
                     library.pop(field, None)
@@ -301,14 +354,7 @@ class Service:
         self.library = self.config.get('library')
         if not isinstance(self.config.get('storage_id'), str) or not self.config['storage_id']:
             self.config['storage_id'] = uuid.uuid4().hex
-        self.storage_root = self.root.resolve()
-        self.storage_warning = ''
-        try:
-            configured_root = self.config.get('storage_dir')
-            if configured_root:
-                self.storage_root = storage.managed_root(self, Path(configured_root).absolute())
-        except (OSError, ValueError):
-            self.storage_warning = '设置的缓存目录暂不可用，请连接原磁盘后再使用缓存或迁移。'
+        self.storage_root, self.storage_warning = storage.configured_location(self)
         self._demo_previous = None
         try:self.config['session_sort']=session_sort(self.config.get('session_sort'))
         except ValueError:self.config['session_sort']={'field':'lastActivity','order':'desc'}
@@ -393,6 +439,7 @@ class Service:
             raise ValueError('聊天快照不可用，请重新连接微信。')
         if lib.get('demo'):
             return DemoArchive()
+        storage.check_snapshot_location(self.root, self.config, lib['root'])
         ids = snapshot.names.keys() if snapshot and snapshot.root == lib['root'] else None
         archive = Archive(lib, cache_root=cache_root, identity_from=identity_from, session_ids=ids)
         if photos and photos.root == lib['root']:
@@ -545,6 +592,10 @@ class Service:
             result['can_match_photos'] = True
         if self._pending_partial and t['id'] == self._pending_partial[0] and t['status'] == 'failed':
             result['can_open_partial'] = True
+        elif (t.get('error_code') == 'partial_snapshot' and t['status'] == 'failed'
+              and '可在任务页' in (t.get('detail') or '')):
+            # Only replace the expired action hint. Preserve unrelated failure details.
+            result['detail'] = t['detail'].partition('可在任务页')[0] + '这是历史任务，如需重试请重新连接或打开备份。'
         files=t.get('files') or []
         if files:
             result['title']='、'.join(f['name'] for f in files)
@@ -855,7 +906,8 @@ class Service:
                 self.hydrate_profile(archive, lib)
                 if problems:
                     lib['excluded_shards'] = sorted(problems)
-                    detail = f'有 {len(problems)} 个数据库异常，仍能打开 {len(sessions)} 个会话，记录可能不完整。'
+                    detail = (f'{shard_problem(problems)}。共 {len(problems)} 个数据库异常。'
+                              f'可在任务页点「仅打开可用部分」查看 {len(sessions)} 个会话，记录可能不完整。')
                     lib['pending_stamp'] = storage.snapshot_stamp(root, partial=True)
             with self.lock:
                 if self._closed or epoch != self._library_epoch:
@@ -863,7 +915,7 @@ class Service:
                 if problems:
                     job = self._new_job('connect', '打开已有备份', status='failed', demo=False,
                                         detail=detail, error_code='partial_snapshot',
-                                        diagnostic={k+'_shards':n for k,n in Counter(problems.values()).items()})
+                                        diagnostic=_shard_counts(problems))
                     self._pending_partial = (job['id'], lib)
                     return {'partial': True}
                 self._switch_archive(lib)
@@ -908,31 +960,42 @@ class Service:
 
     def _inspect_snapshot(self, job, library, check, expected=()):
         problems = {}
+        # Keep only relative message filenames from this connection's database inventory.
+        # A later reopen must apply the same rules, without inferring anything from cache size.
+        expected = [str(path) for path in map(Path, expected) if message_db_name(path.name)]
+        library.pop('listed_shards', None)
+        if expected and library.get('account_dir'):
+            library['listed_shards'] = expected
         try:
             validate_root(library['root'], problems=problems, expected=expected)
         except MissingMessageDatabase as exc:
             raise ConnectionProblem('没有可用的消息库，已保留原归档。请确认数据目录和备份内容。',
                                     'snapshot_missing_databases', {'missing':['消息库'], 'missing_shards':len(problems)}) from exc
         with closing(Archive(library, shard_errors=problems)) as archive:
+            _check_shard_history(self.library, library, archive.data, problems)
+            if not archive.data.unused_message_files:
+                library.pop('listed_shards', None)
             sessions = archive.sessions()
             if sessions:
                 self.hydrate_profile(archive, library)
                 self._update(job, title='连接微信 · ' + library['name'])
         if problems:
-            counts = {reason + '_shards': count for reason, count in Counter(problems.values()).items()}
+            counts = _shard_counts(problems)
             if not sessions:
-                raise ConnectionProblem('没有找到可读取的会话。原有归档未更换，请检查电脑微信中的聊天记录或使用完整备份。',
+                raise ConnectionProblem(f'{shard_problem(problems)}。没有找到可读取的会话，已保留原归档，请检查电脑微信或使用完整备份。',
                                         'no_readable_messages', counts)
+            # Never recheck a known empty mapping as a partially readable message table.
+            if library.get('message_files'):
+                library['message_files'] = [rel for rel in library['message_files']
+                                            if problems.get(rel) != 'previously_used']
             library['excluded_shards'] = list(problems)
             library['pending_stamp'] = storage.snapshot_stamp(library['root'], partial=True)
             with self.lock:
                 check()
                 self._pending_partial = (job['id'], library)
-            first = next(iter(problems))
-            cause = {'unreadable':'无法读取', 'missing':'缺失', 'schema':'含无法识别的消息表'}[problems[first]]
             raise ConnectionProblem(
-                f'{Path(first).name} {cause}。共 {len(problems)} 个数据库异常，已保留原归档。'
-                f'可在任务页仅打开其余 {len(sessions)} 个可用会话，部分记录会缺失。',
+                f'{shard_problem(problems)}。共 {len(problems)} 个数据库异常，已保留原归档。'
+                f'可在任务页点「仅打开可用部分」查看 {len(sessions)} 个会话，记录可能不完整。',
                 'partial_snapshot', counts)
         if not sessions:
             raise ValueError('快照中没有可用会话，请检查账号或重新同步。')
@@ -946,6 +1009,7 @@ class Service:
                         t['id'] == job_id and t['status'] == 'failed' for t in self.config['tasks']):
                     raise ValueError('这份临时快照已失效，请重新连接。')
                 library = dict(pending[1])
+            storage.check_snapshot_location(self.root, self.config, library['root'])
             if library.pop('pending_stamp') != storage.snapshot_stamp(library['root'], partial=True):
                 raise ValueError('备份内容已变化，请重新选择。')
             problems = {}
@@ -967,6 +1031,7 @@ class Service:
                 raise ValueError('请重新检测并选择微信账号。')
             if any(t['kind']=='connect' and t['status'] in ('queued','running') for t in self.config['tasks']):
                 raise ValueError('正在连接并整理微信，请等待当前任务完成。')
+            self._recheck_storage()
             account = dict(self.accounts[account_id])
             job = self._new_job('connect', '连接微信 · ' + account['dir_name'])
             previous_pending, self._pending_partial = self._pending_partial, None
@@ -1265,6 +1330,7 @@ class Service:
 
     def preview_incremental(self, job_id=None, *, folder=None, request=None):
         with self.lock:
+            self._require_storage()
             library = dict(self.library or {})
             if library.get('excluded_shards'):
                 raise ValueError('当前仅读取了部分消息库。请恢复完整快照后再增量更新，以免影响已有归档。')
@@ -1308,7 +1374,8 @@ class Service:
 
     def _start_incremental(self, plan, direction, *, schedule=None, media_guard=None):
         with self.lock:
-            if plan['epoch'] != self._library_epoch:
+            self._require_storage()
+            if plan['epoch'] != self._library_epoch or (self.library or {}).get('excluded_shards'):
                 raise ValueError(incremental.STALE)
             if any(t.get('folder') == str(plan['entry'].parent) and t['status'] in ('queued','running')
                    for t in self.config['tasks']):
@@ -1466,6 +1533,7 @@ class Service:
 
     def export(self, payload, *, previous=None, schedule=None):
         with self.lock:
+            self._require_storage()
             library = dict(self.library or {})
             scope = self._check_session_scope(payload.get('scope'))
             requested = payload.get('sessions') or []
@@ -1961,6 +2029,7 @@ class Service:
         from .account_assets import open_asset_db,tables
         payload=dict(payload or {});prepare_stickers=payload.get('kind')=='stickers'
         with self.lock:
+            self._require_storage()
             self._assets_revision(payload.get('assetsRevision'))
             library=dict(self.library or {});epoch=self._library_epoch
             if not library.get('account_dir') or library.get('demo'):raise ValueError('请先连接本机微信账号，再刷新资源快照。')
@@ -2046,6 +2115,7 @@ class Service:
         kind=payload.get('kind')
         if kind not in ('stickers','moments','favorites'):raise ValueError('不支持的资源类型')
         with self.lock:
+            self._require_storage()
             revision=self._assets_revision(payload.get('assetsRevision'))
             library=dict(self.library or {})
             storage_epoch = self._storage_epoch
@@ -2249,20 +2319,40 @@ class Service:
             if job is None:
                 with self.lock:self._maintenance = False
 
+    def _require_storage(self):
+        # Revalidate at the action boundary. The disk can change after a preview.
+        self._recheck_storage()
+        if self.storage_warning:
+            raise ValueError(self.storage_warning)
+
+    def _recheck_storage(self):
+        # Called under self.lock, before capturing a task's library and storage epochs.
+        if not self.config.get('storage_dir') or self._maintenance:
+            return
+        root, warning = storage.configured_location(self)
+        if warning:
+            self.storage_warning = warning
+            return
+        if not self.storage_warning and root == self.storage_root:
+            return
+        if self._cache_readers or any(t['status'] in ('running', 'queued') for t in self.config['tasks']):
+            return
+        pending = self._pending_partial if root == self.storage_root else None
+        self.storage_root, self.storage_warning = root, ''
+        self._storage_epoch += 1
+        self._invalidate_connections()
+        # Reusing the same disk still requires a matching stamp at confirmation.
+        self._pending_partial = pending
+        if self._storage_history_pending or self._startup_limit_is_current():
+            self._schedule_storage_check(10)
+
     def get_storage_info(self):
         with self.lock:
-            if (self.storage_warning and self.config.get('storage_dir') and not self._maintenance
-                    and not self._cache_readers and not any(t['status'] in ('running','queued') for t in self.config['tasks'])):
-                try:
-                    root = storage.managed_root(self, Path(self.config['storage_dir']).absolute())
-                except (OSError, ValueError):
-                    pass
-                else:
-                    self.storage_root, self.storage_warning = root, ''
-                    self._storage_epoch += 1
-                    self._invalidate_connections()
-                    if self._storage_history_pending or self._startup_limit_is_current():
-                        self._schedule_storage_check(10)
+            self._recheck_storage()
+            if self.storage_warning:
+                # Do not count the fallback directory as the selected location.
+                return {'path': str(self.storage_root), 'roots': [], 'warning': self.storage_warning,
+                        'unavailable_path': self.config.get('storage_dir', ''), 'incomplete': True, 'bytes': 0}
         with self.cache_access():
             return dict(storage.storage_info(self),plugin_download_bytes=self.plugins.download_cache())
 
@@ -2283,8 +2373,7 @@ class Service:
 
     def storage_job(self, kind, directory=None):
         with self.lock:
-            if self.storage_warning:
-                raise ValueError(self.storage_warning)
+            self._require_storage()
             if self._maintenance or self._cache_readers or any(t['status'] in ('running', 'queued') for t in self.config['tasks']):
                 raise ValueError('请等待导出、连接或预览加载完成后，再管理缓存。')
             self._maintenance = True
@@ -2307,7 +2396,9 @@ class Service:
             configured = self.config.get('storage_dir')
             if configured and Path(configured).is_absolute() and Path(configured) != default_root:
                 self.config['storage_history'] = list(dict.fromkeys([*self.config['storage_history'], configured]))
-            self.config.update(storage_dir=str(default_root), library=None)
+            # Keep the default portable across profile moves. No absolute override is needed.
+            self.config.pop('storage_dir', None)
+            self.config['library'] = None
             self.library, self._demo_previous = None, None
             try:
                 self.save()
