@@ -4,7 +4,7 @@
 
 为防止腾讯潜在的 DMCA 投诉导致项目失联，欢迎加入以下任一备用群。
 
-QQ ①群　**1132072669**（即将满员）<br>
+QQ ①群　**11320\*\*\*\*\***（已满员）<br>
 QQ ②群　**1141395094**
 
 [![加入 Telegram 防失联群](docs/images/telegram-group.svg)](https://t.me/+k134tKV33Js4NDQ1)
