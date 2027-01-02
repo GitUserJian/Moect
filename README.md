@@ -24,14 +24,13 @@ QQ ②群　**1141395094**
 [![系统](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-64%20bit-8771cf?labelColor=282333&style=flat-square)](docs/usage.md)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-8771cf?labelColor=282333&style=flat-square)](LICENSE)
 
-## 2.2.0 更新
+## 2.2.1 更新
 
-- 会话支持全局搜索、分组和跨页选择。群聊导出能筛选成员，也可以先预览脱敏效果。
-- 批量任务支持暂停和继续。启用「定时导出」后可自动更新归档，在「任务」里能核对附件和文件完整性。
-- 个人和双人年报重新设计，新增群聊年报。三类年报都能导出离线 HTML。
-- 插件支持按需安装和独立更新。基础功能继续免费，部分可选功能需要授权。
+- 修复部分群聊引用回复显示为空、合并转发缺少明细的问题，会话预览、导出和 MCP 检索同步更新。
+- 改进本地图片匹配。任务详情会区分缺失图片、缩略图和缓存图，后续增量导出可以补齐清晰度更高的图片。
+- 修复部分电脑因本地证书链过期而无法连接插件授权服务的问题。已激活的设备可直接升级。
 
-[查看完整更新说明](docs/release-2.2.0.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
+[查看完整更新说明](docs/release-2.2.1.md) · [Mac 源码](https://github.com/mofan6/Moect/tree/macos) · [Linux 源码](https://github.com/mofan6/Moect/tree/linux)
 
 ## 特性
 

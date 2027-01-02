@@ -584,9 +584,13 @@ class Service:
             # Old details can point to controls no longer available on this task.
             result['detail'] = '旧版任务，仅保留历史记录。'
         summary = t.get('resource_summary')
-        encrypted = summary.get('encrypted') if isinstance(summary, dict) else None
+        # Generic missing files may be voice recordings or documents. Only offer
+        # photo matching for known photo gaps (or the legacy encrypted count).
+        photo_keys = ('encrypted', 'image_missing', 'image_thumbnail', 'image_cached')
+        has_photos = isinstance(summary, dict) and any(
+            type(summary.get(k)) is int and summary[k] > 0 for k in photo_keys)
         if (t['kind'] == 'export' and t['status'] == 'completed' and result['category'] in ('sessions', 'moments')
-                and type(encrypted) is int and encrypted > 0 and not t.get('demo') and t.get('session_scope')
+                and has_photos and not t.get('demo') and t.get('session_scope')
                 and self.library and self.library.get('account_dir') and not self.library.get('demo')
                 and t['session_scope'] == session_scope(self.library)):
             result['can_match_photos'] = True

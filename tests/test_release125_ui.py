@@ -1134,6 +1134,50 @@ class Release125UiTests(unittest.TestCase):
         self.assertEqual(slider.get_attribute('aria-valuetext'),'5 GB')
         self.assertEqual(errors,[])
 
+    def test_viewer_keeps_clickable_thumbnail_if_primary_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root/'output'
+            output.mkdir()
+            with closing(Archive(fixture(root/'db', count=1))) as archive:
+                row = next(archive.messages(SESSION))
+                row.update(kind='image', text='[图片]', resources=[
+                    dict(kind='image', status='available', role='main', path='missing.png'),
+                    dict(kind='image', status='available', role='thumbnail', path='thumb.png')])
+                with patch.object(archive, 'messages', return_value=iter([row])), \
+                        patch.object(ResourceStore, 'enrich', side_effect=lambda m:dict(m)):
+                    exported = export_session(archive, archive.sessions()[0], dict(format='html',includeAvatars=False),
+                                              output, ASSETS, lambda *_:None, lambda:None)
+            entry = Path(exported['path'])
+            (entry.parent/'thumb.png').write_bytes(PNG)
+            context = self.browser.new_context()
+            try:
+                page = context.new_page()
+                errors = []
+                page.on('pageerror', lambda e:errors.append(str(e)))
+                page.goto(entry.as_uri())
+                thumb = page.locator('#messages img.attachment.thumbnail')
+                expect(thumb).to_be_visible()
+                expect(page.locator('#messages .resource-note')).to_contain_text('已改用归档中的缩略图')
+                self.assertTrue(thumb.evaluate('img => img.naturalWidth > 0 && img.parentElement.href.endsWith("/thumb.png")'))
+                thumb.click()
+                expect(page.get_by_role('dialog').locator('img')).to_be_visible()
+                self.assertEqual(errors, [])
+            finally:
+                context.close()
+
+    def test_image_status_distinguishes_missing_thumbnail_and_display_copy(self):
+        page, errors = self.app(tasks=[dict(id='partial-images', title='图片未补齐', category='sessions',
+             kind='export', format='html', status='completed', can_match_photos=True, resource_summary=dict(
+                 available=3, missing=2, image_missing=1, image_thumbnail=2, image_cached=1))])
+        page.locator('#nav-tasks').click()
+        expect(page.get_by_role('button', name='匹配本地原图', exact=True)).to_be_visible()
+        page.get_by_role('button', name='资源导出详情', exact=True).hover()
+        detail = page.locator('[data-slot=tooltip-content]')
+        expect(detail).to_contain_text('未显示 1 张 · 仅缩略图 2 张 · 仅缓存图 1 张')
+        expect(detail).to_contain_text('匹配本地原图')
+        self.assertEqual(errors, [])
+
     def test_exported_game_images_have_no_caption_and_missing_images_keep_result(self):
         from wx4.game_emojis import result as game_result
         with tempfile.TemporaryDirectory() as temporary:

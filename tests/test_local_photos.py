@@ -192,13 +192,19 @@ class PhotoTests(unittest.TestCase):
             self.assertEqual((self.out/full['path']).read_bytes(), PNG)
             self.assertNotIn(self.file.name, (self.out/'resource-report.jsonl').read_text(encoding='utf-8'))
 
-    def test_photo_matching_only_for_current_account_exports_with_encrypted_resources(self):
+    def test_photo_matching_only_for_current_account_and_known_photo_gaps(self):
         task = dict(kind='export', id='x', status='completed', resource_summary={'encrypted':1},
                     session_scope=self.scope)
         for category in ('sessions', 'moments'):
             public = self.service.public_task(dict(task, category=category))
             self.assertTrue(public['can_match_photos'])
             self.assertNotIn('session_scope', public)
+        for reason in ('image_missing','image_thumbnail','image_cached'):
+            photo_task = dict(task, category='sessions', resource_summary={reason:1})
+            self.assertTrue(self.service.public_task(photo_task)['can_match_photos'])
+            for invalid in (0,-1,True,'1',None):
+                photo_task['resource_summary'] = {reason:invalid}
+                self.assertNotIn('can_match_photos', self.service.public_task(photo_task))
         for update in ({'session_scope':'different'}, {'session_scope':None}, {'status':'failed'},
                        {'status':'running'}, {'kind':'connect'}, {'category':'stickers'}, {'category':'favorites'},
                        {'demo':True}, {'resource_summary':None}, {'resource_summary':{'missing':1}},

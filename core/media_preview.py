@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from wx4.message_schema import message_table
-from .resources import ResourceStore
+from .resources import ResourceStore, image_area
 from .paths import atomic_write_bytes
 from .local_photos import matching_photo, message_key, photo_id
 from .avatars import image_type
@@ -205,29 +205,101 @@ def photo_fallback(data, session, message):
     return result
 
 
+def _legacy_preview_id(library, session, message):
+    cache_key = message_key(library['root'], session, message)
+    if message['kind'] == 'image' and library.get('media_revision'):
+        cache_key.append(library['media_revision'])
+    game=message.get('extra',{}).get('game_emoji')
+    if game:cache_key.extend(('game-result-v1',game['type'],game['value']))
+    return hashlib.sha256(json.dumps(cache_key).encode()).hexdigest()
+
+
+def _image_binding(message):
+    # Identical local IDs can recur after restoring another snapshot.
+    fields = (message['create_time'], message.get('sender_wxid'), message.get('content'))
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+
+
+def _preview_id(library, session, message):
+    # A refreshed snapshot may move to another folder, shard or row. Only a
+    # server-backed photo with the same account and payload can survive that move.
+    server = str(message.get('server_id') or '')
+    account, owner = library.get('account_dir'), library.get('wxid')
+    if (message.get('kind') == 'image' and owner and account and session
+            and server.isascii() and server.isdecimal() and server.strip('0')
+            and message.get('create_time') and message.get('content')):
+        scope = ['photo-v2', owner, os.path.normcase(os.path.normpath(account)),
+                 library.get('finder_account'), session, server, _image_binding(message)]
+        return hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    return _legacy_preview_id(library, session, message)
+
+
+def _preview_folder(base, library, session, message):
+    folder = Path(base)/_preview_id(library, session, message)
+    if message['kind'] == 'image' and not folder.is_dir():
+        # Respect pre-upgrade previews, but only inside their original snapshot.
+        old = Path(base)/_legacy_preview_id(library, session, message)
+        if old != folder and (old/'preview.json').is_file():
+            return old
+    return folder
+
+
+def _verified_image(folder, item):
+    try:
+        path = cached_media_file(folder, item['path'])
+        if not path or not 0 < path.stat().st_size <= 32 * 1024**2:
+            return None
+        with path.open('rb') as stream:
+            blob = stream.read(32 * 1024**2 + 1)
+        if (len(blob) <= 32 * 1024**2 and hashlib.sha256(blob).hexdigest() == item.get('sha256')
+                and valid_image(blob)):
+            return raster_payload(blob)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        pass
+    return None
+
+
+def saved_preview(data, session, message):
+    """Only reuse a complete, verified image from this exact snapshot and message."""
+    base = getattr(data, 'cache_root', None)
+    library = getattr(data, 'preview_scope', None)
+    if not base or not library:
+        return None
+    folder = _preview_folder(Path(base)/'previews', library, session, message)
+    cache = folder/'preview.json'
+    try:
+        if not cache.is_file() or cache.resolve() != cache.absolute() or cache.stat().st_size > 16384:
+            return None
+        item = _cached(cache)
+        if (not item or item.get('kind') != 'image' or item.get('status') != 'available'
+                or item.get('quality') not in ('original', 'cached', 'thumbnail')
+                or item.get('binding') != _image_binding(message) or not item.get('sha256')):
+            return None
+        blob = _verified_image(folder, item)
+        return (blob, item['quality']) if blob else None
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        return None
+
+
 def preview(archive, library, payload, destination, cancel):
     session = payload.get('session')
     message = message_at(archive, payload)
     flac = is_flac_message(message)
     if message['kind'] not in ('image', 'emoji', 'voice') and not flac:
         raise ValueError('此类消息没有可预览媒体。')
-    cache_key = message_key(library['root'], session, message)
-    if message['kind'] == 'image' and library.get('media_revision'):
-        cache_key.append(library['media_revision'])
-    game=message.get('extra',{}).get('game_emoji')
-    if game:cache_key.extend(('game-result-v1',game['type'],game['value']))
-    identity = hashlib.sha256(json.dumps(cache_key).encode()).hexdigest()
-    folder = Path(destination)/identity
+    folder = _preview_folder(destination, library, session, message)
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder/'preview.json'
     retry = payload.get('retry') is True
     cached = _cached(cache)
+    if cached and 'binding' in cached and cached['binding'] != _image_binding(message):
+        cached = None
     result = None if retry else cached
     if result and _quality(result) < 2 and not _unchanged_preview(result, archive.data, session):
         result = None
     if not result:
         store = ResourceStore(archive.data, session, folder, cancel, options={'includeAvatars': False},
-                              preview=True, report=False, write=_write_preview)
+                              preview=True, remote_media=False, report=False, write=_write_preview)
         try:
             store.preview_flac = flac
             if retry and message['kind'] in ('image', 'emoji'):
@@ -244,9 +316,17 @@ def preview(archive, library, payload, destination, cancel):
                 candidates.append(item)
             elif flac and item.get('playback') == 'audio':
                 candidates.append({**item, 'kind': 'audio', 'mime': 'audio/flac'})
-        if cached:
-            candidates.append(cached)
         result = max(candidates, key=_quality, default=None)
+        if cached and result is None:
+            result = cached
+        elif cached and _quality(result) < 2:
+            # A retry may find a smaller copy. Never let a damaged old file win.
+            if cached.get('sha256'):
+                previous = _verified_image(folder, cached)
+                if previous and (_quality(cached) == 2 or image_area(previous) > image_area(folder/result['path'])):
+                    result = cached
+            elif _quality(cached) > _quality(result):
+                result = cached
         if not result:
             notice = enriched.get('resource_notice') or '本机尚无可预览资源，请在微信打开后刷新，或导出查看。'
             if enriched.get('resource_status') == 'encrypted' and message['kind'] == 'image':
@@ -267,10 +347,6 @@ def preview(archive, library, payload, destination, cancel):
                     result['watch'] = [str(directory.relative_to(attach)), directory.stat().st_mtime_ns, time.time()]
                 except (OSError, ValueError, TypeError):
                     pass
-            try:
-                atomic_write_bytes(cache, json.dumps(result).encode())
-            except OSError:
-                pass  # The image can still be shown without a reusable cache entry.
     cancel()
     path = cached_media_file(folder, result['path'])
     if not path:
@@ -286,16 +362,29 @@ def preview(archive, library, payload, destination, cancel):
         return {'notice': '预览缓存不可用，请重试。'}
     if not blob or len(blob) != size:
         return {'notice': '预览缓存已变化，请重试。'}
+    if result is cached and result.get('sha256') and hashlib.sha256(blob).hexdigest() != result['sha256']:
+        return {'notice': '预览缓存已变化，请重试。'}
+    if result is not cached:
+        if message['kind'] == 'image':
+            result.update(binding=_image_binding(message), sha256=hashlib.sha256(blob).hexdigest())
+        try:
+            atomic_write_bytes(cache, json.dumps(result).encode())
+        except OSError:
+            pass  # A write failure must not hide a readable image or voice.
     if result['kind'] == 'image':
-        if message['kind'] == 'image' and result.get('role') == 'thumbnail':
+        thumb = result.get('role') == 'thumbnail'
+        partial = thumb or result.get('quality') == 'cached'
+        extra = {}
+        if message['kind'] == 'image' and partial:
             extra = photo_fallback(archive.data, session, message)
             if 'url' in extra:
                 return extra
-            response = image_response(blob)
-            if 'url' in response and not response['notice']:
-                response['notice'] = '当前仅显示缩略图。'
-            return {**response, **extra}
-        return image_response(blob)
+        response = image_response(blob)
+        if partial and 'url' in response:
+            response['retryable'] = True
+            if not response.get('notice'):
+                response['notice'] = '当前仅显示缩略图。' if thumb else '当前显示本地缓存图，尚未匹配到原图。'
+        return {**response, **extra}
     mime = 'audio/flac' if result.get('mime') == 'audio/flac' else 'audio/wav'
     return {'url': 'data:' + mime + ';base64,' + base64.b64encode(blob).decode('ascii'),
             'kind': result['kind'], 'notice': ''}
